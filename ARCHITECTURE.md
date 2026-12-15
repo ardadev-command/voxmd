@@ -89,7 +89,8 @@ voxmd/
 │   ├── CWhisper/               # systemLibrary / modulemap: exposes whisper.h to Swift
 │   ├── CMiniaudio/             # miniaudio.h + thin C shim (callback → ring buffer)
 │   ├── CInputShim/             # (Linux only) C shim for <linux/input.h> macros / ioctls
-│   ├── VoxMDCore/              # pure Swift: models, protocols, Pipeline, Config, prompts
+│   ├── VoxMDCore/              # pure Swift: models, protocols, Pipeline, Coordinator, journal port
+│   ├── VoxMDConfig/            # TOML config model, validation, platform paths (depends on TOMLKit only)
 │   ├── VoxMDAudio/             # MiniaudioRecorder, WAV writer
 │   ├── VoxMDWhisper/           # WhisperTranscriber (+ RemoteTranscriber)
 │   ├── VoxMDLLM/               # OpenAICompatibleOrganizer, schema, response hardening
@@ -101,8 +102,11 @@ voxmd/
 └── Tests/
 ```
 
-Dependency direction: `voxmd → {Platform, Audio, Whisper, LLM, Store} → Core`. `Core` knows no C library and no
+Dependency direction: `voxmd → {Config, Platform, Audio, Whisper, LLM, Store} → Core`. `Core` knows no C library and no
 platform API; the whole outside world sits behind protocols, so Pipeline tests run against fake components.
+
+**Status:** `VoxMDCore`, `VoxMDStore`, `VoxMDConfig` and `voxmd` exist today (phase 0). `CWhisper`, `CMiniaudio`,
+`CInputShim`, `VoxMDAudio`, `VoxMDWhisper`, `VoxMDLLM` and `VoxMDPlatform` arrive in later phases.
 
 ### Core protocols (`VoxMDCore`)
 
@@ -121,17 +125,18 @@ public protocol AudioRecorder: Sendable {
 }
 
 public protocol Transcriber: Sendable {
-    func transcribe(_ clip: AudioClip, hints: TranscriptionHints) async throws -> Transcript
+    /// Returns plain text; the pipeline stamps it with the journal entry ID to make a `Transcript`.
+    func transcribe(_ clip: AudioClip, hints: TranscriptionHints) async throws -> RawTranscription
 }
 
 public protocol Organizer: Sendable {
     func organize(_ transcript: Transcript) async throws -> [NoteItem]
 }
 
-public enum Category: String, Codable, Sendable { case todo, idea, techNote = "tech_note" }
+public enum NoteCategory: String, Codable, Sendable, CaseIterable { case todo, idea, techNote = "tech_note" }
 
 public struct NoteItem: Codable, Sendable {
-    public var category: Category
+    public var category: NoteCategory
     public var title: String          // short heading
     public var body: String           // cleaned-up content
     public var tags: [String]
@@ -140,9 +145,21 @@ public struct NoteItem: Codable, Sendable {
 }
 
 public protocol NoteStore: Sendable {
+    /// Must be idempotent per `(source.id, index)`: a retry never duplicates notes.
     func append(_ items: [NoteItem], source: Transcript) async throws
 }
+
+public protocol Journal: Sendable {
+    func begin(id: String, clip: AudioClip, createdAt: Date) async throws -> JournalEntry
+    func save(_ entry: JournalEntry) async throws
+    func audio(for entry: JournalEntry) async throws -> AudioClip
+    func pending() async throws -> [JournalEntry]       // not yet `done`, oldest first
+}
 ```
+
+`NoteCategory` is not called `Category` because that name is ambiguous with an Objective-C runtime type on Apple
+platforms. A journal entry moves through the stages `recorded → transcribed → organized → done`; each stage is saved
+before the next starts, and `Pipeline.retryPending()` resumes an entry from the stage it reached.
 
 ---
 
@@ -173,9 +190,9 @@ Requirement: **hold a single key** (e.g. Right Option / F13 / Caps Lock). Press 
    socket. Users can bind these to their window manager's shortcuts (e.g. `bindsym` in Sway or `bind` in Hyprland; if
    press and release can be bound separately it behaves as hold-to-talk, otherwise as toggle).
 
-Shared behaviour (Coordinator state machine): `idle → recording → processing → idle`. Presses shorter than 300 ms are
-treated as accidental and discarded; recordings are cut automatically at an upper limit (default 120 s); a new
-recording started during `processing` is queued.
+Shared behaviour (Coordinator state machine): `idle → recording → idle`. Presses shorter than 300 ms are treated as
+accidental and discarded; recordings are cut automatically at an upper limit (default 120 s). Finished clips go to a
+serial worker, so a new recording can start while earlier ones are still being processed; they are handled in order.
 
 ### 4.2 Audio capture — miniaudio
 - A single `miniaudio.h`, compiled in the `CMiniaudio` C target; the backend is chosen automatically (macOS:
@@ -244,19 +261,29 @@ Format (new entries are appended under the current day's section):
 # To-dos
 
 ## 2026-12-15
-- [ ] Pay the invoice by Friday  <!-- vx:01JF... 19:52 -->
-
-# Project Ideas
-## 2026-12-15
-### Voice note tool — `voxmd`
-A CLI that sorts spoken thoughts into Markdown files…  <!-- vx:01JF... -->
+- [ ] Pay the invoice (due: by Friday) #money  <!-- vx:01JF....0 19:52 -->
 ```
 
-- Each entry ends with a hidden comment carrying an **identifier** (ULID + time) → de-duplication, no double writes on
-  `retry`, and room for tooling to update entries later.
+```markdown
+# Project Ideas
+
+## 2026-12-15
+
+### Voice note tool
+
+A CLI that sorts spoken thoughts into Markdown files.
+
+**Project:** voxmd · #cli #swift
+
+<!-- vx:01JF....1 19:52 -->
+```
+
+- Each entry ends with a hidden comment carrying an **identifier** (`<transcript ULID>.<item index>`) and the time →
+  de-duplication, no double writes on `retry`, and room for tooling to update entries later.
 - Writing: take `flock(LOCK_EX)` on the file → write to a temporary file → `rename` (atomic). The file stays intact
   even while the user has it open in Obsidian or another editor.
-- Missing headings and day sections are created; existing content is **never rewritten**, only appended to.
+- Missing headings and day sections are created; existing content is **never rewritten**, only appended to. A heading
+  is only added to files the store creates itself; a pre-existing file keeps its own structure.
 - Headings and file names are configurable, so the output language is not tied to English.
 
 ### 4.6 Daemon, CLI and UX
@@ -317,7 +344,9 @@ keep_audio_days = 7
 
 ## 6. `Package.swift` sketch
 
-> Version numbers are placeholders; they will be verified with `swift package resolve` when the skeleton is created.
+> Target sketch of the full manifest. The checked-in `Package.swift` is the source of truth and currently contains only
+> the phase 0 targets (`VoxMDCore`, `VoxMDStore`, `VoxMDConfig`, `voxmd`); C targets, `VoxMDAudio`, `VoxMDWhisper`,
+> `VoxMDLLM`, `VoxMDPlatform` and the AsyncHTTPClient dependency are added in their phases.
 
 ```swift
 // swift-tools-version: 6.0
@@ -343,12 +372,12 @@ let package = Package(
         .target(name: "VoxMDLLM", dependencies: ["VoxMDCore",
                 .product(name: "AsyncHTTPClient", package: "async-http-client")]),
         .target(name: "VoxMDStore", dependencies: ["VoxMDCore"]),
+        .target(name: "VoxMDConfig", dependencies: [.product(name: "TOMLKit", package: "TOMLKit")]),
         .target(name: "VoxMDPlatform", dependencies: ["VoxMDCore",
                 .target(name: "CInputShim", condition: .when(platforms: [.linux]))]),
         .executableTarget(name: "voxmd", dependencies: [
-            "VoxMDCore", "VoxMDAudio", "VoxMDWhisper", "VoxMDLLM", "VoxMDStore", "VoxMDPlatform",
+            "VoxMDCore", "VoxMDConfig", "VoxMDAudio", "VoxMDWhisper", "VoxMDLLM", "VoxMDStore", "VoxMDPlatform",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            .product(name: "TOMLKit", package: "TOMLKit"),
         ]),
         .testTarget(name: "VoxMDCoreTests", dependencies: ["VoxMDCore", "VoxMDStore", "VoxMDLLM"]),
     ]
@@ -378,7 +407,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 
 | Phase | Scope | Exit criterion |
 |---|---|---|
-| **0 – Skeleton** | Package.swift, `Core` protocols, Config, Store + Journal, Pipeline tests with fakes | `swift test` green on both platforms |
+| **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
 | **1 – End to end from a file** | `RemoteTranscriber` or whisper.cpp, LLM client, `voxmd transcribe file.wav` | WAV → correct Markdown |
 | **2 – macOS live** | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent | Hold Right Option → note appears within moments |
 | **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
@@ -409,5 +438,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   and Hyprland, not on Sway / wlroots.
 - Preferring AsyncHTTPClient over URLSession on Linux rests on community experience (anecdotes from older Swift
   versions); to be re-verified with the target Swift version in phase 1.
-- **Not yet verified:** model size (~0.6 GB), dependency version numbers (AsyncHTTPClient, TOMLKit, swift-log), and
-  miniaudio's 16 kHz mono f32 resampling behaviour. These will be checked when the skeleton is created.
+- Latest tags seen when the skeleton was created: swift-argument-parser 1.8.2, swift-log 1.18.0, TOMLKit 0.6.0,
+  AsyncHTTPClient 1.37.1. The manifest pins lower bounds; `Package.resolved` is committed.
+- **Not yet verified:** the model size (~0.6 GB) and miniaudio's 16 kHz mono f32 resampling behaviour; both are
+  checked in phase 1–2.
