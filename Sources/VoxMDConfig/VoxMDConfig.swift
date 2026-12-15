@@ -1,0 +1,173 @@
+import Foundation
+
+/// User configuration. Every key is optional in the TOML file; missing keys use the defaults below.
+public struct VoxMDConfig: Codable, Sendable, Equatable {
+    public var hotkey = Hotkey()
+    public var audio = Audio()
+    public var whisper = Whisper()
+    public var llm = LLM()
+    public var output = Output()
+
+    public init() {}
+
+    public static let `default` = VoxMDConfig()
+
+    enum CodingKeys: String, CodingKey { case hotkey, audio, whisper, llm, output }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hotkey = try c.value(.hotkey, default: Hotkey())
+        audio = try c.value(.audio, default: Audio())
+        whisper = try c.value(.whisper, default: Whisper())
+        llm = try c.value(.llm, default: LLM())
+        output = try c.value(.output, default: Output())
+    }
+
+    // MARK: - Sections
+
+    public struct Hotkey: Codable, Sendable, Equatable {
+        /// macOS: `right_option`, `f13`, ... Linux: evdev names such as `KEY_RIGHTALT`.
+        public var key: String = Platform.current.defaultHotkey
+        public var minHoldMs: Int = 300
+        public var maxRecordSeconds: Int = 120
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case key
+            case minHoldMs = "min_hold_ms"
+            case maxRecordSeconds = "max_record_seconds"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.value(.key, default: key)
+            minHoldMs = try c.value(.minHoldMs, default: minHoldMs)
+            maxRecordSeconds = try c.value(.maxRecordSeconds, default: maxRecordSeconds)
+        }
+    }
+
+    public struct Audio: Codable, Sendable, Equatable {
+        public var device: String = "default"
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey { case device }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            device = try c.value(.device, default: device)
+        }
+    }
+
+    public struct Whisper: Codable, Sendable, Equatable {
+        public enum Backend: String, Codable, Sendable, Equatable {
+            case local
+            case remote
+        }
+
+        public var backend: Backend = .local
+        public var modelPath: String = Platform.current.defaultModelPath
+        /// ISO language code, or `auto` for detection.
+        public var language: String = "auto"
+        public var vad: Bool = true
+        /// Vocabulary hint (project names, jargon).
+        public var initialPrompt: String = ""
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case backend
+            case modelPath = "model_path"
+            case language, vad
+            case initialPrompt = "initial_prompt"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            backend = try c.value(.backend, default: backend)
+            modelPath = try c.value(.modelPath, default: modelPath)
+            language = try c.value(.language, default: language)
+            vad = try c.value(.vad, default: vad)
+            initialPrompt = try c.value(.initialPrompt, default: initialPrompt)
+        }
+    }
+
+    public struct LLM: Codable, Sendable, Equatable {
+        public var baseURL: String = "http://localhost:11434/v1"
+        public var model: String = "qwen3:8b"
+        /// Name of the environment variable holding the API key; the key itself is never stored here.
+        public var apiKeyEnv: String = "VOXMD_API_KEY"
+        public var temperature: Double = 0.2
+        public var timeoutSeconds: Int = 60
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case baseURL = "base_url"
+            case model
+            case apiKeyEnv = "api_key_env"
+            case temperature
+            case timeoutSeconds = "timeout_seconds"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            baseURL = try c.value(.baseURL, default: baseURL)
+            model = try c.value(.model, default: model)
+            apiKeyEnv = try c.value(.apiKeyEnv, default: apiKeyEnv)
+            temperature = try c.flexibleDouble(.temperature, default: temperature)
+            timeoutSeconds = try c.value(.timeoutSeconds, default: timeoutSeconds)
+        }
+    }
+
+    public struct Output: Codable, Sendable, Equatable {
+        public var root: String = "~/Documents/VoxMD"
+        public var todos: String = "todos.md"
+        public var ideas: String = "project-ideas.md"
+        public var techNotes: String = "tech-notes.md"
+        public var todosHeading: String = "To-dos"
+        public var ideasHeading: String = "Project Ideas"
+        public var techNotesHeading: String = "Tech Notes"
+        public var keepAudioDays: Int = 7
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case root, todos, ideas
+            case techNotes = "tech_notes"
+            case todosHeading = "todos_heading"
+            case ideasHeading = "ideas_heading"
+            case techNotesHeading = "tech_notes_heading"
+            case keepAudioDays = "keep_audio_days"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            root = try c.value(.root, default: root)
+            todos = try c.value(.todos, default: todos)
+            ideas = try c.value(.ideas, default: ideas)
+            techNotes = try c.value(.techNotes, default: techNotes)
+            todosHeading = try c.value(.todosHeading, default: todosHeading)
+            ideasHeading = try c.value(.ideasHeading, default: ideasHeading)
+            techNotesHeading = try c.value(.techNotesHeading, default: techNotesHeading)
+            keepAudioDays = try c.value(.keepAudioDays, default: keepAudioDays)
+        }
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// Decodes a value, falling back to `fallback` when the key is absent.
+    func value<T: Decodable>(_ key: Key, default fallback: @autoclosure () -> T) throws -> T {
+        try decodeIfPresent(T.self, forKey: key) ?? fallback()
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// Like `value`, but accepts a TOML integer (`temperature = 1`) for a floating-point setting.
+    func flexibleDouble(_ key: Key, default fallback: Double) throws -> Double {
+        guard contains(key) else { return fallback }
+        if let double = try? decode(Double.self, forKey: key) { return double }
+        return Double(try decode(Int.self, forKey: key))
+    }
+}

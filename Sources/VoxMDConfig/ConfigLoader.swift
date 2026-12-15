@@ -1,0 +1,137 @@
+import Foundation
+import TOMLKit
+
+public enum ConfigError: Error, Equatable, CustomStringConvertible {
+    case notFound(path: String)
+    case unreadable(path: String, reason: String)
+    case parse(String)
+    case invalid([String])
+
+    public var description: String {
+        switch self {
+        case .notFound(let path):
+            "No config file at \(path). Create one with `voxmd config init`."
+        case .unreadable(let path, let reason):
+            "Could not read \(path): \(reason)"
+        case .parse(let message):
+            "Invalid config file: \(message)"
+        case .invalid(let problems):
+            "Invalid configuration:\n" + problems.map { "  - \($0)" }.joined(separator: "\n")
+        }
+    }
+}
+
+public enum ConfigLoader {
+    public static func load(from url: URL) throws -> VoxMDConfig {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ConfigError.notFound(path: url.path)
+        }
+        let text: String
+        do {
+            text = try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            throw ConfigError.unreadable(path: url.path, reason: "\(error)")
+        }
+        return try parse(text)
+    }
+
+    public static func parse(_ text: String) throws -> VoxMDConfig {
+        let config: VoxMDConfig
+        do {
+            config = try TOMLDecoder().decode(VoxMDConfig.self, from: text)
+        } catch {
+            throw ConfigError.parse("\(error)")
+        }
+        try validate(config)
+        return config
+    }
+
+    public static func validate(_ config: VoxMDConfig) throws {
+        var problems: [String] = []
+
+        if config.hotkey.key.trimmingCharacters(in: .whitespaces).isEmpty {
+            problems.append("hotkey.key must not be empty")
+        }
+        if config.hotkey.minHoldMs < 0 {
+            problems.append("hotkey.min_hold_ms must be 0 or more")
+        }
+        if config.hotkey.maxRecordSeconds <= 0 {
+            problems.append("hotkey.max_record_seconds must be greater than 0")
+        } else if config.hotkey.minHoldMs >= config.hotkey.maxRecordSeconds * 1000 {
+            problems.append("hotkey.min_hold_ms must be shorter than hotkey.max_record_seconds")
+        }
+        if config.whisper.language.trimmingCharacters(in: .whitespaces).isEmpty {
+            problems.append("whisper.language must be \"auto\" or a language code such as \"en\"")
+        }
+        if let url = URL(string: config.llm.baseURL), let scheme = url.scheme?.lowercased(),
+           ["http", "https"].contains(scheme), url.host?.isEmpty == false {
+            // valid
+        } else {
+            problems.append("llm.base_url must be an http(s) URL, got \"\(config.llm.baseURL)\"")
+        }
+        if config.llm.model.trimmingCharacters(in: .whitespaces).isEmpty {
+            problems.append("llm.model must not be empty")
+        }
+        if !(0...2).contains(config.llm.temperature) {
+            problems.append("llm.temperature must be between 0 and 2")
+        }
+        if config.llm.timeoutSeconds <= 0 {
+            problems.append("llm.timeout_seconds must be greater than 0")
+        }
+        let files = [config.output.todos, config.output.ideas, config.output.techNotes]
+        if files.contains(where: { $0.isEmpty || $0.contains("/") }) {
+            problems.append("output file names must be non-empty and must not contain \"/\"")
+        } else if Set(files).count != files.count {
+            problems.append("output.todos, output.ideas and output.tech_notes must be different files")
+        }
+        if config.output.keepAudioDays < 0 {
+            problems.append("output.keep_audio_days must be 0 or more")
+        }
+
+        if !problems.isEmpty { throw ConfigError.invalid(problems) }
+    }
+
+    /// A commented config file listing every key with its default value.
+    public static func exampleTOML(for config: VoxMDConfig = .default) -> String {
+        func quoted(_ value: String) -> String {
+            "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        return """
+        # voxmd configuration. Every key is optional; the values below are the defaults.
+
+        [hotkey]
+        # macOS: "right_option", "f13", ...   Linux: evdev names such as "KEY_RIGHTALT", "KEY_F13"
+        key = \(quoted(config.hotkey.key))
+        min_hold_ms = \(config.hotkey.minHoldMs)             # shorter presses are ignored as accidental
+        max_record_seconds = \(config.hotkey.maxRecordSeconds)      # recording stops automatically after this
+
+        [audio]
+        device = \(quoted(config.audio.device))
+
+        [whisper]
+        backend = \(quoted(config.whisper.backend.rawValue))                 # "local" | "remote"
+        model_path = \(quoted(config.whisper.modelPath))
+        language = \(quoted(config.whisper.language))                 # "auto" or a code such as "en", "tr"
+        vad = \(config.whisper.vad)                          # trim silence before transcribing
+        initial_prompt = \(quoted(config.whisper.initialPrompt))             # vocabulary hint, e.g. "Swift, Kubernetes"
+
+        [llm]
+        base_url = \(quoted(config.llm.baseURL))   # any OpenAI-compatible endpoint
+        model = \(quoted(config.llm.model))
+        api_key_env = \(quoted(config.llm.apiKeyEnv))               # name of the environment variable holding the key
+        temperature = \(config.llm.temperature)
+        timeout_seconds = \(config.llm.timeoutSeconds)
+
+        [output]
+        root = \(quoted(config.output.root))
+        todos = \(quoted(config.output.todos))
+        ideas = \(quoted(config.output.ideas))
+        tech_notes = \(quoted(config.output.techNotes))
+        todos_heading = \(quoted(config.output.todosHeading))
+        ideas_heading = \(quoted(config.output.ideasHeading))
+        tech_notes_heading = \(quoted(config.output.techNotesHeading))
+        keep_audio_days = \(config.output.keepAudioDays)
+
+        """
+    }
+}
