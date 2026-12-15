@@ -8,7 +8,7 @@ on:
 jobs:
   macos:
     name: macOS
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
@@ -18,7 +18,7 @@ jobs:
   linux:
     name: Linux
     runs-on: ubuntu-latest
-    container: swift:6.0
+    container: swift:6.2
     steps:
       - uses: actions/checkout@v4
       - run: swift --version

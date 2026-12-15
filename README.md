@@ -16,7 +16,7 @@ swift build
 swift test
 ```
 
-Requires Swift 6.0 or newer.
+Requires Swift 6.2 or newer (the dependency versions pinned in `Package.resolved` need the 6.2 toolchain).
 
 ## Try the CLI
 
