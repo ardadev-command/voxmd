@@ -58,7 +58,7 @@ public struct Transcript: Sendable, Codable, Equatable {
     }
 }
 
-public enum Category: String, Sendable, Codable, CaseIterable {
+public enum NoteCategory: String, Sendable, Codable, CaseIterable {
     case todo
     case idea
     case techNote = "tech_note"
@@ -66,7 +66,7 @@ public enum Category: String, Sendable, Codable, CaseIterable {
 
 /// One organised piece of a transcript.
 public struct NoteItem: Sendable, Codable, Equatable {
-    public var category: Category
+    public var category: NoteCategory
     /// Short heading.
     public var title: String
     /// Cleaned-up content.
@@ -78,7 +78,7 @@ public struct NoteItem: Sendable, Codable, Equatable {
     public var due: String?
 
     public init(
-        category: Category,
+        category: NoteCategory,
         title: String,
         body: String,
         tags: [String] = [],
