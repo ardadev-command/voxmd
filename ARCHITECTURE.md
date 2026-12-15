@@ -1,48 +1,54 @@
-# VoxMD — Mimari ve Kütüphane Seçimleri
+# VoxMD — Architecture and Library Choices
 
-> Bir kısayol tuşuna basılı tut → konuş → bırak. Ses yerelde Whisper ile metne dökülür, OpenAI uyumlu bir LLM metni
-> **Yapılacaklar / Proje Fikirleri / Teknik Notlar** olarak ayırır ve temiz Markdown dosyalarına ekler.
+> Hold a single hotkey, talk freely, release. The speech is transcribed locally with Whisper, then a small LLM
+> sorts it into clean Markdown files under **To-dos / Project Ideas / Tech Notes**.
 
-Hedef platformlar: **macOS (arm64 öncelikli)** ve **Linux (x86_64 / arm64)**. Dil: **Swift 6** (geliştirme makinesinde 6.4.2).
+Target platforms: **macOS (Apple Silicon first)** and **Linux (x86_64 / arm64)**. Language: **Swift 6**.
 
 ---
 
-## 1. Karar özeti
+## 1. Decision summary
 
-| Alan | Seçim | Neden / not |
+| Area | Choice | Rationale / notes |
 |---|---|---|
-| Dil / eşzamanlılık | Swift 6, structured concurrency (`actor`, `AsyncStream`) | Hotkey → kayıt → STT → LLM → dosya zinciri doğal olarak asenkron |
-| Paketleme | SwiftPM (tek paket, çok hedef) | İki platformda da aynı build |
-| STT | **whisper.cpp** (C API, Swift'ten doğrudan çağrı) | Linux + macOS, Metal/Accelerate (mac), CPU/Vulkan/CUDA (Linux). WhisperKit Apple'a özel olduğu için elendi |
-| Ses yakalama | **miniaudio** (tek header C hedefi) | CoreAudio / PulseAudio / ALSA / PipeWire üzerinden tek API; 16 kHz mono f32 doğrudan istenebilir |
-| Global kısayol (basılı tut) | Platforma özel: macOS `CGEventTap`, Linux `evdev` (+ opsiyonel portal) | "Tut-konuş" için **basma ve bırakma** olayı şart; çoğu hazır kütüphane bunu vermiyor |
-| LLM | OpenAI uyumlu `/v1/chat/completions`, **ince kendi istemcimiz** | Ollama, LM Studio, llama.cpp server, OpenRouter, OpenAI hepsi aynı arayüz; sadece chat + yapılandırılmış çıktı lazım |
-| HTTP | **AsyncHTTPClient** (swift-nio) | Linux'ta `URLSession` (FoundationNetworking, libcurl) tarihsel olarak sorunlu; iki platformda aynı davranış |
-| CLI | **swift-argument-parser** | Standart |
-| Yapılandırma | **TOML** (TOMLKit) | İnsan okur/yazar, yorum satırı destekler |
-| Log | **swift-log** | Backend değiştirilebilir (stderr, journald/os_log) |
-| Test | **swift-testing** | Swift 6 ile gelir |
-| Çıktı | Düz Markdown + `flock` + atomik yazma | Obsidian / herhangi bir editörle uyumlu |
+| Language / concurrency | Swift 6, structured concurrency (`actor`, `AsyncStream`) | The hotkey → record → STT → LLM → file chain is naturally asynchronous |
+| Packaging | SwiftPM (single package, multiple targets) | Same build on both platforms |
+| STT | **whisper.cpp** (C API called directly from Swift) | Runs on Linux and macOS: Metal/Accelerate on Mac, CPU/Vulkan/CUDA on Linux. WhisperKit is Apple-only, so it was ruled out |
+| Audio capture | **miniaudio** (single-header C target) | One API over CoreAudio / PulseAudio / ALSA / PipeWire; can open the device directly as 16 kHz mono f32 |
+| Global hotkey (hold-to-talk) | Platform-specific: `CGEventTap` on macOS, `evdev` on Linux (+ optional portal) | Hold-to-talk needs separate **press and release** events, which most off-the-shelf libraries do not provide |
+| LLM | Any OpenAI-compatible `/v1/chat/completions`, via a **thin in-house client** | Ollama, LM Studio, llama.cpp server, OpenRouter and OpenAI share this interface; only chat + structured output are needed |
+| HTTP | **AsyncHTTPClient** (swift-nio) | `URLSession` on Linux (FoundationNetworking, libcurl) has a history of problems; this gives identical behaviour on both platforms |
+| CLI | **swift-argument-parser** | Standard choice |
+| Configuration | **TOML** (TOMLKit) | Human-friendly, supports comments |
+| Logging | **swift-log** | Swappable backends (stderr, journald / os_log) |
+| Testing | **swift-testing** | Ships with Swift 6 |
+| Output | Plain Markdown + `flock` + atomic writes | Compatible with Obsidian and any editor |
 
-Bilinçli olarak **kullanılmayanlar**: `WhisperKit` (Linux yok), `SwiftWhisper` (son commit 2024-05, whisper.cpp'yi eski haliyle vendor ediyor), `MacPaw/OpenAI` (gereksiz ağır, tek endpoint için), `KeyboardShortcuts` (yalnızca modifier+tuş kombinasyonu, UI kaydedici odaklı, Linux yok), `AudioKit` (Apple'a özel).
+Deliberately **not used**:
+
+- `WhisperKit` — no documented Linux support.
+- `SwiftWhisper` — last push 2024-05; vendors an old whisper.cpp.
+- `MacPaw/OpenAI` — too heavy for a single endpoint.
+- `KeyboardShortcuts` — modifier+key combinations only, centred on a recorder UI, no Linux.
+- `AudioKit` — Apple-only.
 
 ---
 
-## 2. Üst düzey akış
+## 2. High-level flow
 
 ```
  ┌───────────────┐  press/release   ┌──────────────┐
- │ HotkeyMonitor │ ───────────────▶ │  Coordinator │  (actor, durum makinesi)
+ │ HotkeyMonitor │ ───────────────▶ │  Coordinator │  (actor, state machine)
  │ (mac / linux) │                  └──────┬───────┘
  └───────────────┘                         │ start / stop
                                            ▼
-                                  ┌────────────────┐   PCM f32 16 kHz mono
+                                  ┌────────────────┐   PCM f32, 16 kHz, mono
                                   │ AudioRecorder  │ ───────────────┐
                                   │ (miniaudio)    │                │
                                   └────────────────┘                ▼
                                                            ┌────────────────┐
-                                                           │  Journal       │  ham ses + transkript diske yazılır
-                                                           │  (inbox/*.json)│  (hiçbir şey kaybolmasın)
+                                                           │  Journal       │  raw audio + transcript persisted
+                                                           │  (inbox/*.json)│  (nothing is ever lost)
                                                            └────────┬───────┘
                                                                     ▼
                                   ┌────────────────┐        ┌────────────────┐
@@ -59,55 +65,58 @@ Bilinçli olarak **kullanılmayanlar**: `WhisperKit` (Linux yok), `SwiftWhisper`
                                                            │ MarkdownStore  │ → todos.md
                                                            │ (flock+atomic) │   project-ideas.md
                                                            └────────────────┘   tech-notes.md
-                                  Notifier (ses/bildirim) ◀── Coordinator olayları
+                                  Notifier (sound/notification) ◀── Coordinator events
 ```
 
-**Dayanıklılık ilkesi:** Önce yaz, sonra işle. Kayıt biter bitmez ses (WAV) ve transkript `inbox/` altına düşer. LLM erişilemezse veya yanıt bozuksa kayıt `pending` kalır ve `voxmd retry` / sonraki açılışta yeniden denenir. Kullanıcının söylediği hiçbir şey sessizce kaybolmaz.
+**Durability principle:** write first, process later. As soon as a recording ends, the audio (WAV) and transcript are
+written under `inbox/`. If the LLM is unreachable or returns garbage, the entry stays `pending` and is retried by
+`voxmd retry` or on the next start. Nothing the user says is silently lost.
 
 ---
 
-## 3. SwiftPM hedefleri
+## 3. SwiftPM targets
 
 ```
 voxmd/
 ├── Package.swift
 ├── ARCHITECTURE.md
 ├── Vendor/
-│   ├── whisper.cpp/            # git submodule (sabit tag, ör. v1.9.6)
+│   ├── whisper.cpp/            # git submodule, pinned tag (e.g. v1.9.6)
 │   └── miniaudio/              # miniaudio.h
 ├── Scripts/
-│   └── build-whisper.sh        # CMake ile statik libwhisper/libggml üretir (mac + linux)
+│   └── build-whisper.sh        # builds static libwhisper/libggml with CMake (mac + linux)
 ├── Sources/
-│   ├── CWhisper/               # systemLibrary/modulemap: whisper.h → Swift
-│   ├── CMiniaudio/             # miniaudio.h + ince C shim (callback → ring buffer)
-│   ├── CInputShim/             # (yalnızca Linux) <linux/input.h> makroları/ioctl için C shim
-│   ├── VoxMDCore/              # saf Swift: modeller, protokoller, Pipeline, Config, Prompt
-│   ├── VoxMDAudio/             # MiniaudioRecorder, WAV yazıcı
+│   ├── CWhisper/               # systemLibrary / modulemap: exposes whisper.h to Swift
+│   ├── CMiniaudio/             # miniaudio.h + thin C shim (callback → ring buffer)
+│   ├── CInputShim/             # (Linux only) C shim for <linux/input.h> macros / ioctls
+│   ├── VoxMDCore/              # pure Swift: models, protocols, Pipeline, Config, prompts
+│   ├── VoxMDAudio/             # MiniaudioRecorder, WAV writer
 │   ├── VoxMDWhisper/           # WhisperTranscriber (+ RemoteTranscriber)
-│   ├── VoxMDLLM/               # OpenAICompatibleOrganizer, şema, sağlamlaştırma
-│   ├── VoxMDStore/             # MarkdownStore, Journal, dosya kilidi
-│   ├── VoxMDPlatform/          # HotkeyMonitor/Notifier protokolleri + #if os() fabrikası
-│   │   ├── macOS/              # CGEventTap, UNUserNotification, izin kontrolleri
-│   │   └── Linux/              # evdev, notify-send / D-Bus, (opsiyonel) portal
-│   └── voxmd/                  # çalıştırılabilir: argument-parser komutları + daemon
+│   ├── VoxMDLLM/               # OpenAICompatibleOrganizer, schema, response hardening
+│   ├── VoxMDStore/             # MarkdownStore, Journal, file locking
+│   ├── VoxMDPlatform/          # HotkeyMonitor/Notifier protocols + #if os() factory
+│   │   ├── macOS/              # CGEventTap, UNUserNotification, permission checks
+│   │   └── Linux/              # evdev, notify-send / D-Bus, (optional) portal
+│   └── voxmd/                  # executable: argument-parser commands + daemon
 └── Tests/
 ```
 
-Bağımlılık yönü: `voxmd → {Platform, Audio, Whisper, LLM, Store} → Core`. `Core` hiçbir C kütüphanesini ve platform API'sini bilmez; tüm dış dünya protokol arkasındadır, bu yüzden Pipeline testleri sahte (fake) bileşenlerle koşar.
+Dependency direction: `voxmd → {Platform, Audio, Whisper, LLM, Store} → Core`. `Core` knows no C library and no
+platform API; the whole outside world sits behind protocols, so Pipeline tests run against fake components.
 
-### Çekirdek protokoller (`VoxMDCore`)
+### Core protocols (`VoxMDCore`)
 
 ```swift
 public enum HotkeyEvent: Sendable { case pressed, released }
 
 public protocol HotkeyMonitor: Sendable {
-    /// Tuş basılı/bırakıldı olaylarını akış olarak verir.
+    /// Emits key-down / key-up events as a stream.
     func events() -> AsyncStream<HotkeyEvent>
 }
 
 public protocol AudioRecorder: Sendable {
     func start() async throws
-    /// 16 kHz, mono, Float32 örnekler
+    /// 16 kHz, mono, Float32 samples
     func stop() async throws -> AudioClip
 }
 
@@ -123,11 +132,11 @@ public enum Category: String, Codable, Sendable { case todo, idea, techNote = "t
 
 public struct NoteItem: Codable, Sendable {
     public var category: Category
-    public var title: String          // kısa başlık
-    public var body: String           // temizlenmiş içerik
+    public var title: String          // short heading
+    public var body: String           // cleaned-up content
     public var tags: [String]
-    public var project: String?       // fikir/not bir projeye aitse
-    public var due: String?           // "yarın", "cuma" gibi ifade geçtiyse ham metin
+    public var project: String?       // set when an idea/note belongs to a project
+    public var due: String?           // raw phrase if a date was mentioned ("tomorrow", "by Friday")
 }
 
 public protocol NoteStore: Sendable {
@@ -137,102 +146,142 @@ public protocol NoteStore: Sendable {
 
 ---
 
-## 4. Bileşen detayları
+## 4. Component details
 
-### 4.1 Global kısayol (en riskli parça)
+### 4.1 Global hotkey (the riskiest part)
 
-İhtiyaç: **tek tuşa basılı tutma** (ör. Sağ Option / F13 / CapsLock). Basma + bırakma ayrı olay olmalı.
+Requirement: **hold a single key** (e.g. Right Option / F13 / Caps Lock). Press and release must be separate events.
 
-**macOS — `CGEventTap`** (ApplicationServices, 3. parti bağımlılık yok)
-- Modifier-only tuşlar için `flagsChanged`, normal tuşlar için `keyDown/keyUp` dinlenir. Otomatik tekrar eden `keyDown`'lar yok sayılır.
-- İzinler: **Input Monitoring** ve **Mikrofon** (ilk açılışta yönlendirme + `voxmd doctor` kontrolü).
-- Tap kendi `CFRunLoop`'unda bir thread'de koşar, olaylar `AsyncStream`'e köprülenir.
-- Alternatif (izin istemeyen): Carbon `RegisterEventHotKey` basma/bırakmayı verir ama modifier-only tuş desteklemez; yedek olarak tutulabilir.
+**macOS — `CGEventTap`** (ApplicationServices, no third-party dependency)
+- Modifier-only keys are observed through `flagsChanged`, regular keys through `keyDown` / `keyUp`. Auto-repeated
+  `keyDown` events are ignored.
+- Permissions: **Input Monitoring** and **Microphone**. First launch guides the user; `voxmd doctor` checks them.
+- The tap runs on its own thread with a `CFRunLoop`; events are bridged into an `AsyncStream`.
+- Fallback that needs no permission: Carbon `RegisterEventHotKey` reports press and release but cannot bind a
+  modifier-only key.
 
-**Linux — iki katmanlı strateji**
-1. **evdev (varsayılan):** `/dev/input/event*` okunur (`struct input_event`; `EV_KEY` value 1=bas, 0=bırak, 2=tekrar). X11/Wayland'dan bağımsız çalışır; tek şart kullanıcının `input` grubunda olması. `ioctl` makroları Swift'e import edilemediği için küçük bir `CInputShim` C hedefi gerekir. Klavye cihazları `EVIOCGBIT` ile süzülür, hot-plug için inotify izlenir.
-2. **XDG GlobalShortcuts portal (opsiyonel, Faz 3):** `Activated` / `Deactivated` sinyalleri tam olarak tut-konuş'a karşılık gelir ve izin/grup gerektirmez. Ancak yalnızca GNOME, KDE Plasma ve Hyprland portal arka uçlarında var; Sway ve çoğu wlroots kompozitöründe yok, ayrıca KDE'de başka tuş bırakılınca `Deactivated` gelmesi gibi hata raporları var — bu yüzden varsayılan yapmıyoruz.
-3. **Yedek (kompozitör bağlamaları için):** `voxmd record start` / `voxmd record stop` komutları daemon'a Unix socket üzerinden iletir. Kullanıcı bunları kendi WM kısayoluna (ör. Sway/Hyprland `bindsym`/`bind`; basma ve bırakma ayrı bağlanabiliyorsa tut-konuş, değilse toggle) bağlayabilir; toggle modu (bir bas başla, bir bas bitir) de aynı kanaldan çalışır.
+**Linux — three layers**
+1. **evdev (default):** read `/dev/input/event*` (`struct input_event`; `EV_KEY` value 1 = press, 0 = release,
+   2 = repeat). Works independently of X11/Wayland; the only requirement is that the user belongs to the `input`
+   group. Because `ioctl` macros cannot be imported into Swift, a small `CInputShim` C target is needed. Keyboard
+   devices are filtered with `EVIOCGBIT`, and inotify handles hot-plug.
+2. **XDG GlobalShortcuts portal (optional, phase 4):** its `Activated` / `Deactivated` signals map exactly onto
+   hold-to-talk and need no group membership. However, it exists only in the GNOME, KDE Plasma and Hyprland portal
+   backends (not Sway or most wlroots compositors), and KDE has bug reports of `Deactivated` firing when an unrelated
+   key is released — so it is not the default.
+3. **Compositor bindings:** `voxmd record start` / `voxmd record stop` forward the command to the daemon over a Unix
+   socket. Users can bind these to their window manager's shortcuts (e.g. `bindsym` in Sway or `bind` in Hyprland; if
+   press and release can be bound separately it behaves as hold-to-talk, otherwise as toggle).
 
-Ortak davranış (Coordinator durum makinesi): `idle → recording → processing → idle`. 300 ms'den kısa basışlar yanlışlıkla sayılıp atılır; üst sınır (varsayılan 120 sn) aşılınca otomatik bitirilir; `processing` sırasında yeni kayıt kuyruğa girer.
+Shared behaviour (Coordinator state machine): `idle → recording → processing → idle`. Presses shorter than 300 ms are
+treated as accidental and discarded; recordings are cut automatically at an upper limit (default 120 s); a new
+recording started during `processing` is queued.
 
-### 4.2 Ses yakalama — miniaudio
-- Tek `miniaudio.h`, `CMiniaudio` C hedefinde derlenir; backend'ler otomatik seçilir (macOS: CoreAudio, Linux: PulseAudio/PipeWire-pulse/ALSA).
-- Cihaz doğrudan **16 kHz, mono, f32** olarak açılır (miniaudio yeniden örnekleme yapar) → Whisper'ın beklediği formata ek dönüşüm yok.
-- Callback içinde Swift çağrısı yapılmaz; C shim kilitsiz ring buffer'a yazar, Swift tarafı `stop()`'ta boşaltır. Kayıt süresi boyunca bellek tavanı (120 sn ≈ 7,7 MB) küçüktür.
-- Başlangıçta 150–250 ms'lik **pre-roll** istenirse cihaz sıcak tutulabilir; ilk sürümde her basışta açılıp kapanır (basit ve mikrofon göstergesi dürüst kalır).
+### 4.2 Audio capture — miniaudio
+- A single `miniaudio.h`, compiled in the `CMiniaudio` C target; the backend is chosen automatically (macOS:
+  CoreAudio; Linux: PulseAudio / PipeWire-pulse / ALSA).
+- The device is opened directly as **16 kHz, mono, f32** (miniaudio resamples), so no extra conversion is needed for
+  Whisper.
+- No Swift is called inside the audio callback. The C shim writes into a lock-free ring buffer that Swift drains on
+  `stop()`. Memory stays small (120 s ≈ 7.7 MB).
+- A 150–250 ms **pre-roll** could be achieved by keeping the device warm; the first version opens and closes the
+  device on every press (simple, and the OS microphone indicator stays honest).
 
 ### 4.3 STT — whisper.cpp
-- **Entegrasyon:** whisper.cpp v1.9.6'nın (2026-11-23) kökünde artık `Package.swift` yok; resmî yollar CMake ve macOS için XCFramework. Bu yüzden:
-  - `Scripts/build-whisper.sh` whisper.cpp'yi CMake ile **statik** derler (mac: Metal + Accelerate, Linux: CPU; `-DGGML_VULKAN=1` / `-DGGML_CUDA=1` isteğe bağlı),
-  - `CWhisper` bir `systemLibrary` hedefi (modulemap + `whisper.h`) olarak bu çıktıyı bağlar.
-  - Alternatif: macOS'ta release XCFramework'ünü `binaryTarget` ile kullanmak. Linux için yine CMake gerekir; iki yol yerine tek yol (CMake) tercih edildi.
-- **Çağrı:** `whisper_init_from_file_with_params` bir kez, daemon ömrü boyunca **sıcak tutulur** (model yükleme her kayıtta ~saniyeler sürer). `whisper_full` bloklayıcıdır → özel bir `DispatchQueue`/thread üzerinde çalıştırılıp `async` arayüze sarılır; aynı anda tek çıkarım.
-- **Model:** Türkçe için varsayılan öneri `ggml-large-v3-turbo-q5_0` (~0,6 GB); düşük kaynak için `small`. Config'ten seçilir, `voxmd models pull <ad>` ile indirilir (Hugging Face).
-- **Dil:** `language = "tr"` sabitle (otomatik algılama kısa kayıtta kayabilir); Türkçe konuşurken İngilizce teknik terimler karıştığı için `initial_prompt` ile sözlük ipucu ver (proje adları, "SwiftPM", "Kubernetes" vb.).
-- **VAD:** whisper.cpp'nin Silero VAD desteği açılır; "dağınık konuşma"daki sessizlikler ve Whisper'ın sessizlikte uydurduğu metin (halüsinasyon) kırpılır.
-- **Yedek uygulama:** `RemoteTranscriber` aynı protokolü `POST /v1/audio/transcriptions` (whisper-server / faster-whisper-server / OpenAI uyumlu) ile gerçekler. C entegrasyonu gecikirse MVP bununla yürür.
+- **Integration:** the root of whisper.cpp v1.9.6 (2026-11-23) no longer contains a `Package.swift`; the official
+  routes are CMake and, for Apple platforms, an XCFramework. Therefore:
+  - `Scripts/build-whisper.sh` builds whisper.cpp **statically** with CMake (macOS: Metal + Accelerate; Linux: CPU,
+    optionally `-DGGML_VULKAN=1` / `-DGGML_CUDA=1`),
+  - `CWhisper` is a `systemLibrary` target (modulemap + `whisper.h`) that links that output.
+  - Alternative: on macOS use the release XCFramework as a `binaryTarget`. Linux still needs CMake, so a single path
+    (CMake) is preferred over two.
+- **Calls:** `whisper_init_from_file_with_params` runs once and the context is **kept warm** for the daemon's lifetime
+  (loading a model on every recording would take seconds). `whisper_full` is blocking, so it is wrapped behind an
+  `async` interface on a dedicated thread/queue; only one inference runs at a time.
+- **Model:** the recommended default is `ggml-large-v3-turbo-q5_0` (roughly 0.6 GB) for multilingual accuracy; use
+  `small` or `base` on constrained machines. Selectable in config and downloadable with `voxmd models pull <name>`.
+- **Language:** configurable (`language = "auto"` or an explicit code such as `"en"`, `"tr"`). Pinning the language is
+  more reliable than auto-detection on short clips. `initial_prompt` accepts a vocabulary hint (project names,
+  jargon) to improve recognition of technical terms.
+- **VAD:** whisper.cpp's Silero VAD support is enabled so silences in rambling speech — and the text Whisper tends to
+  hallucinate over silence — are trimmed.
+- **Fallback implementation:** `RemoteTranscriber` implements the same protocol over
+  `POST /v1/audio/transcriptions` (whisper-server / faster-whisper-server / any OpenAI-compatible server). If the C
+  integration is delayed, the MVP can run on this.
 
-### 4.4 LLM düzenleyici — OpenAI uyumlu istemci
-- Yalnızca `POST {base_url}/chat/completions` (+ isteğe bağlı `GET /models` ile `doctor` kontrolü). Ayarlar: `base_url`, `model`, `api_key_env`, `timeout`, `temperature = 0.2`.
-- **Yapılandırılmış çıktı kademesi** (sunucular farklı destekler):
-  1. `response_format: {type: "json_schema", ...}` dene,
-  2. reddedilirse `json_object`,
-  3. o da olmazsa yalnızca prompt + toleranslı ayrıştırma (kod çiti/öncül metin ayıklama).
-  Başarılı kademe `base_url` başına önbelleğe alınır.
-- **Şema:** `{ "items": [NoteItem, ...] }`. Tek konuşma birden çok maddeye bölünebilir ("süt al, ayrıca şu uygulama fikrim var…").
-- **Prompt ilkeleri (system):** dolgu sözcüklerini ve tekrarları temizle; anlamı ve dili değiştirme (Türkçe kalsın, teknik terimler olduğu gibi); emin değilsen `tech_note`; hiçbir şey uydurma; boş/anlamsız transkriptte `items: []` dön.
-- **Gizlilik:** `base_url` yerel (Ollama/LM Studio/llama.cpp) ise hiçbir veri makineden çıkmaz; uzak ise yalnızca **metin** gider, ses asla. `doctor` bu durumu açıkça gösterir.
-- API anahtarı config'e düz yazılmaz; `api_key_env` ile ortam değişkeninden okunur (Keychain/libsecret Faz 3).
+### 4.4 LLM organizer — OpenAI-compatible client
+- Only `POST {base_url}/chat/completions` (plus optional `GET /models` for `doctor`). Settings: `base_url`, `model`,
+  `api_key_env`, `timeout`, `temperature = 0.2`.
+- **Structured-output ladder** (servers differ in support):
+  1. try `response_format: {type: "json_schema", ...}`,
+  2. if rejected, `json_object`,
+  3. otherwise prompt-only plus tolerant parsing (strip code fences / leading prose).
+  The step that worked is cached per `base_url`.
+- **Schema:** `{ "items": [NoteItem, ...] }`. One utterance can be split into several items ("buy milk, and also I
+  have an app idea…").
+- **System-prompt principles:** remove filler words and repetition; do not change meaning or language (keep the
+  speaker's language and technical terms as spoken); when unsure, choose `tech_note`; never invent content; return
+  `items: []` for empty or meaningless transcripts.
+- **Privacy:** if `base_url` is local (Ollama / LM Studio / llama.cpp), no data leaves the machine; if it is remote,
+  only **text** is sent — never audio. `doctor` states this explicitly.
+- The API key is never stored in plain config; it is read from the environment variable named by `api_key_env`
+  (Keychain / libsecret support in phase 4).
 
-### 4.5 Markdown deposu
-Varsayılan kök: `~/Documents/VoxMD/` (ayarlanabilir).
+### 4.5 Markdown store
+Default root: `~/Documents/VoxMD/` (configurable).
 
 ```
 VoxMD/
-├── todos.md            # Yapılacaklar
-├── project-ideas.md    # Proje Fikirleri
-├── tech-notes.md       # Teknik Notlar
-└── .voxmd/             # journal, ham transkriptler, WAV'lar (isteğe bağlı saklama süresi)
+├── todos.md            # To-dos
+├── project-ideas.md    # Project Ideas
+├── tech-notes.md       # Tech Notes
+└── .voxmd/             # journal, raw transcripts, WAVs (optional retention period)
 ```
 
-Biçim (ekleme sırası: yeni madde ilgili bölümün altına):
+Format (new entries are appended under the current day's section):
 
 ```markdown
-# Yapılacaklar
+# To-dos
 
 ## 2026-12-15
-- [ ] Cuma'ya kadar fatura ödemesini yap  <!-- vx:01JF... 19:52 -->
+- [ ] Pay the invoice by Friday  <!-- vx:01JF... 19:52 -->
 
-# Proje Fikirleri
+# Project Ideas
 ## 2026-12-15
-### Sesle not alma aracı — `voxmd`
-Tek tuşla konuşup Markdown'a dağıtan CLI…  <!-- vx:01JF... -->
+### Voice note tool — `voxmd`
+A CLI that sorts spoken thoughts into Markdown files…  <!-- vx:01JF... -->
 ```
 
-- Her madde sonunda gizli yorumla **kimlik** (ULID + saat) → kopya önleme, `retry` sırasında çift yazmama ve ileride araçla güncelleme.
-- Yazma: kök dosya `flock(LOCK_EX)` ile kilitlenir → geçici dosyaya yaz → `rename` (atomik). Kullanıcı Obsidian'da dosyayı açıkken de bozulma olmaz.
-- Başlık/gün bölümü yoksa oluşturulur; mevcut içerik **asla yeniden yazılmaz**, yalnızca eklenir.
+- Each entry ends with a hidden comment carrying an **identifier** (ULID + time) → de-duplication, no double writes on
+  `retry`, and room for tooling to update entries later.
+- Writing: take `flock(LOCK_EX)` on the file → write to a temporary file → `rename` (atomic). The file stays intact
+  even while the user has it open in Obsidian or another editor.
+- Missing headings and day sections are created; existing content is **never rewritten**, only appended to.
+- Headings and file names are configurable, so the output language is not tied to English.
 
-### 4.6 Daemon, CLI ve UX
-Komutlar (`swift-argument-parser`):
+### 4.6 Daemon, CLI and UX
+Commands (`swift-argument-parser`):
 
-| Komut | İş |
+| Command | Purpose |
 |---|---|
-| `voxmd run` | Daemon (ön plan); hotkey dinler |
-| `voxmd record start\|stop\|toggle` | Socket üzerinden harici tetikleme |
-| `voxmd doctor` | İzinler, mikrofon, model dosyası, LLM erişimi, hotkey cihazı kontrolü |
-| `voxmd models pull\|list` | Whisper modeli yönetimi |
-| `voxmd retry` | Bekleyen kayıtları yeniden işle |
-| `voxmd config init\|path` | Örnek TOML üret |
-| `voxmd transcribe <wav>` | Dosyadan çalıştır (hata ayıklama / test) |
+| `voxmd run` | Daemon (foreground); listens for the hotkey |
+| `voxmd record start\|stop\|toggle` | External trigger over a socket |
+| `voxmd doctor` | Check permissions, microphone, model file, LLM reachability, hotkey device |
+| `voxmd models pull\|list` | Manage Whisper models |
+| `voxmd retry` | Reprocess pending recordings |
+| `voxmd config init\|path` | Generate an example TOML |
+| `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
-- **Servis:** macOS `LaunchAgent` plist, Linux `systemd --user` unit (`voxmd service install`).
-- **Geri bildirim:** kayıt başlangıcı/bitişi için kısa ses ipucu, sonuç için bildirim (macOS `UNUserNotificationCenter`, Linux `notify-send`/D-Bus). Menü çubuğu simgesi (`NSStatusItem`) Faz 3'te, çekirdek bundan bağımsız.
+- **Service:** a `LaunchAgent` plist on macOS, a `systemd --user` unit on Linux (`voxmd service install`).
+- **Feedback:** short sound cues for start/stop and a notification for the result (macOS
+  `UNUserNotificationCenter`, Linux `notify-send` / D-Bus). A menu-bar icon (`NSStatusItem`) comes in phase 4; the
+  core does not depend on it.
 
 ---
 
-## 5. Yapılandırma örneği (`~/.config/voxmd/config.toml`; macOS'ta `~/Library/Application Support/voxmd/`)
+## 5. Configuration example
+
+Location: `~/.config/voxmd/config.toml` on Linux, `~/Library/Application Support/voxmd/config.toml` on macOS.
 
 ```toml
 [hotkey]
@@ -246,12 +295,12 @@ device = "default"
 [whisper]
 backend = "local"           # "local" | "remote"
 model_path = "~/.local/share/voxmd/models/ggml-large-v3-turbo-q5_0.bin"
-language = "tr"
+language = "auto"           # or an explicit code: "en", "tr", ...
 vad = true
 initial_prompt = "Swift, SwiftPM, Kubernetes, Whisper, Markdown"
 
 [llm]
-base_url = "http://localhost:11434/v1"   # Ollama; OpenAI için https://api.openai.com/v1
+base_url = "http://localhost:11434/v1"   # Ollama; for OpenAI use https://api.openai.com/v1
 model = "qwen3:8b"
 api_key_env = "VOXMD_API_KEY"
 temperature = 0.2
@@ -266,9 +315,9 @@ keep_audio_days = 7
 
 ---
 
-## 6. `Package.swift` taslağı
+## 6. `Package.swift` sketch
 
-> Sürüm numaraları iskeleti kurarken `swift package resolve` ile doğrulanacak; aşağıdakiler yer tutucudur.
+> Version numbers are placeholders; they will be verified with `swift package resolve` when the skeleton is created.
 
 ```swift
 // swift-tools-version: 6.0
@@ -287,7 +336,7 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CWhisper"),
         .target(name: "CMiniaudio"),
-        .target(name: "CInputShim"),                          // yalnızca Linux'ta bağlanır (aşağıda koşullu)
+        .target(name: "CInputShim"),                          // only linked on Linux (conditional below)
         .target(name: "VoxMDCore", dependencies: [.product(name: "Logging", package: "swift-log")]),
         .target(name: "VoxMDAudio", dependencies: ["VoxMDCore", "CMiniaudio"]),
         .target(name: "VoxMDWhisper", dependencies: ["VoxMDCore", "CWhisper"]),
@@ -306,43 +355,59 @@ let package = Package(
 )
 ```
 
-Not: SwiftPM'de `platforms:` yalnızca Apple tarafını kısıtlar; Linux ayrıca desteklenir. macOS'a özel çerçeveler (`ApplicationServices`, `UserNotifications`) `#if os(macOS)` + `linkerSettings: [.linkedFramework(..., .when(platforms: [.macOS]))]` ile bağlanır.
+Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supported separately. macOS-only frameworks
+(`ApplicationServices`, `UserNotifications`) are guarded with `#if os(macOS)` and linked via
+`linkerSettings: [.linkedFramework(..., .when(platforms: [.macOS]))]`.
 
 ---
 
-## 7. Test stratejisi
-- **Birim:** `Pipeline`, sahte `Transcriber/Organizer/NoteStore` ile; durum makinesi (kısa basış, uzun basış, kuyruklama) deterministik zamanlayıcıyla.
-- **LLM sağlamlaştırma:** bozuk JSON, kod çitli yanıt, boş `items`, `json_schema` reddi → kademe düşüşü (kayıtlı yanıt fixture'ları, ağ yok).
-- **Store:** eşzamanlı yazma (iki süreç), yarım yazma, mevcut dosyaya ekleme, kopya kimliği.
-- **STT:** küçük Türkçe/İngilizce karışık WAV fixture + WER eşiği (yalnızca `small` model, CI'da opsiyonel).
-- **Entegrasyon:** `voxmd transcribe sample.wav` → geçici dizinde Markdown çıktısı.
-- **CI:** macOS runner + Ubuntu runner (Swift Docker imajı); Linux'ta ses/hotkey cihazı olmadığından yalnızca derleme + saf mantık testleri.
+## 7. Testing strategy
+- **Unit:** `Pipeline` against fake `Transcriber` / `Organizer` / `NoteStore`; the state machine (short press, long
+  press, queueing) with a deterministic clock.
+- **LLM hardening:** malformed JSON, code-fenced replies, empty `items`, `json_schema` rejection → ladder
+  fallback (recorded response fixtures, no network).
+- **Store:** concurrent writers (two processes), partial writes, appending to an existing file, duplicate IDs.
+- **STT:** a small multilingual WAV fixture with a WER threshold (`small` model only, optional in CI).
+- **Integration:** `voxmd transcribe sample.wav` → Markdown output in a temporary directory.
+- **CI:** macOS runner + Ubuntu runner (Swift Docker image); Linux CI has no audio or input devices, so it covers
+  build and pure-logic tests only.
 
 ---
 
-## 8. Yol haritası
+## 8. Roadmap
 
-| Faz | Kapsam | Çıkış ölçütü |
+| Phase | Scope | Exit criterion |
 |---|---|---|
-| **0 – İskelet** | Package.swift, `Core` protokolleri, Config, Store + Journal, sahte bileşenlerle Pipeline testleri | `swift test` iki platformda yeşil |
-| **1 – Dosyadan uçtan uca** | `RemoteTranscriber` veya whisper.cpp, LLM istemcisi, `voxmd transcribe file.wav` | WAV → doğru Markdown |
-| **2 – macOS canlı** | miniaudio kaydı, `CGEventTap`, izinler, bildirim, LaunchAgent | Sağ Option basılı tut → dakikalar içinde not |
-| **3 – Linux canlı** | evdev hotkey, socket tetikleyici, systemd unit, `doctor` | Ubuntu'da aynı akış |
-| **4 – Cila** | VAD ayarı, menü çubuğu, portal desteği, Keychain/libsecret, `retry` UX | Günlük kullanıma hazır |
+| **0 – Skeleton** | Package.swift, `Core` protocols, Config, Store + Journal, Pipeline tests with fakes | `swift test` green on both platforms |
+| **1 – End to end from a file** | `RemoteTranscriber` or whisper.cpp, LLM client, `voxmd transcribe file.wav` | WAV → correct Markdown |
+| **2 – macOS live** | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent | Hold Right Option → note appears within moments |
+| **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
+| **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
 
 ---
 
-## 9. Açık riskler ve karar noktaları
-1. **whisper.cpp'nin SwiftPM'siz olması:** CMake + `systemLibrary` yolu ek build adımı demek; `swift build` tek başına yetmez (`Scripts/build-whisper.sh` önce çalışmalı). Gerekirse kaynakları C++ hedefi olarak vendor etmek mümkün ama ggml backend bayrakları nedeniyle kırılgan; ilk adımda önerilmez.
-2. **Wayland'da hotkey:** evdev `input` grubu gerektirir (güvenlik açısından ilk kurulumda açıkça belirtilmeli). Portal yolu kompozitöre bağlı.
-3. **Whisper'ın Türkçe kalitesi** model boyutuna çok duyarlı; kendi sesinizle `small` ↔ `large-v3-turbo` karşılaştırması Faz 1'de yapılmalı.
-4. **LLM kategorizasyon kalitesi** küçük yerel modellerde değişken; few-shot örnekler prompt'a eklenecek ve `config`'ten özelleştirilebilir olacak.
-5. **Swift 6 katı eşzamanlılık:** C callback'leri ve `whisper_full` blokajı `Sendable` sınırlarında dikkat ister; C tarafı tek thread'e hapsedilecek.
+## 9. Open risks and decision points
+1. **whisper.cpp without SwiftPM support:** the CMake + `systemLibrary` route adds a build step — `swift build` alone is
+   not enough (`Scripts/build-whisper.sh` must run first). Vendoring the sources as a C++ target is possible but
+   fragile because of ggml backend flags, so it is not recommended initially.
+2. **Hotkey on Wayland:** evdev requires `input` group membership (this must be stated clearly at first setup). The
+   portal route depends on the compositor.
+3. **Whisper accuracy** is very sensitive to model size and language; compare `small` against `large-v3-turbo` on
+   real speech in phase 1.
+4. **LLM categorization quality** varies with small local models; few-shot examples will be added to the prompt and
+   made customizable in config.
+5. **Swift 6 strict concurrency:** C callbacks and the blocking `whisper_full` call need care at `Sendable`
+   boundaries; the C side will be confined to a single thread.
 
-## 10. Doğrulanan bilgiler (araştırma notu, 2026-12-15)
-- whisper.cpp son sürüm **v1.9.6** (2026-11-23); bu etikette kök `Package.swift` yok, README Swift için `whisper.spm` ve XCFramework'ü gösteriyor.
-- SwiftWhisper deposunun son push'u **2024-05-23**.
-- WhisperKit / argmax-oss-swift için Linux desteği belgelenmiyor; Swift Package Index'te Swift 6.4 Linux derlemesi başarısız görünüyor.
-- XDG GlobalShortcuts portalı `Activated`/`Deactivated` sinyallerini tanımlıyor; GNOME, KDE Plasma ve Hyprland'da mevcut, Sway/wlroots'ta yok.
-- Linux'ta URLSession yerine AsyncHTTPClient tercihi topluluk deneyimine dayanıyor (eski Swift sürümlerinden anekdotlar); Faz 1'de hedef Swift sürümüyle doğrulanacak.
-- Model boyutu (~0,6 GB), AsyncHTTPClient/TOMLKit/swift-log sürüm numaraları ve miniaudio'nun 16 kHz mono f32 yeniden örneklemesi **bu oturumda doğrulanmadı**; iskelet kurulurken kontrol edilecek.
+## 10. Research notes (verified 2026-12-15)
+- whisper.cpp latest release is **v1.9.6** (2026-11-23); this tag has no root `Package.swift`, and the README points
+  to `whisper.spm` and the XCFramework for Swift.
+- The SwiftWhisper repository's last push was **2024-05-23**.
+- WhisperKit / argmax-oss-swift documents no Linux support; its Linux build on Swift Package Index appears to fail
+  with Swift 6.4.
+- The XDG GlobalShortcuts portal defines `Activated` / `Deactivated` signals; it is available on GNOME, KDE Plasma
+  and Hyprland, not on Sway / wlroots.
+- Preferring AsyncHTTPClient over URLSession on Linux rests on community experience (anecdotes from older Swift
+  versions); to be re-verified with the target Swift version in phase 1.
+- **Not yet verified:** model size (~0.6 GB), dependency version numbers (AsyncHTTPClient, TOMLKit, swift-log), and
+  miniaudio's 16 kHz mono f32 resampling behaviour. These will be checked when the skeleton is created.
