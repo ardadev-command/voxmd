@@ -14,5 +14,12 @@ let package = Package(
             dependencies: [.product(name: "Logging", package: "swift-log")]
         ),
         .testTarget(name: "VoxMDCoreTests", dependencies: ["VoxMDCore"]),
+
+        // Markdown output files and the on-disk journal.
+        .target(
+            name: "VoxMDStore",
+            dependencies: ["VoxMDCore", .product(name: "Logging", package: "swift-log")]
+        ),
+        .testTarget(name: "VoxMDStoreTests", dependencies: ["VoxMDStore", "VoxMDCore"]),
     ]
 )

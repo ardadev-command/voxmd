@@ -1,0 +1,38 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+
+public enum StoreError: Error, Equatable, CustomStringConvertible {
+    case lockFailed(path: String, errno: Int32)
+
+    public var description: String {
+        switch self {
+        case .lockFailed(let path, let code):
+            "Could not lock \(path): \(String(cString: strerror(code)))"
+        }
+    }
+}
+
+/// Advisory inter-process lock (`flock`) so several voxmd processes never interleave writes.
+enum FileLock {
+    static func withExclusiveLock<T>(at url: URL, _ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let descriptor = open(url.path, O_CREAT | O_RDWR, 0o600)
+        guard descriptor >= 0 else { throw StoreError.lockFailed(path: url.path, errno: errno) }
+        defer { close(descriptor) }
+
+        while flock(descriptor, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            throw StoreError.lockFailed(path: url.path, errno: errno)
+        }
+        defer { _ = flock(descriptor, LOCK_UN) }
+        return try body()
+    }
+}
