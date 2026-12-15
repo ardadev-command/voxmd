@@ -1,0 +1,22 @@
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+
+# whisper.cpp yerel derleme çıktıları
+Vendor/whisper.cpp/build/
+Vendor/build/
+
+# İndirilen modeller ve kayıtlar
+*.bin
+*.gguf
+*.wav
+
+# macOS
+.DS_Store
+
+# Yerel yapılandırma / gizli bilgiler
+.env
+config.local.toml
