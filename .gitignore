@@ -5,11 +5,11 @@
 xcuserdata/
 DerivedData/
 
-# whisper.cpp yerel derleme çıktıları
+# Local whisper.cpp build output
 Vendor/whisper.cpp/build/
 Vendor/build/
 
-# İndirilen modeller ve kayıtlar
+# Downloaded models and recordings
 *.bin
 *.gguf
 *.wav
@@ -17,6 +17,6 @@ Vendor/build/
 # macOS
 .DS_Store
 
-# Yerel yapılandırma / gizli bilgiler
+# Local configuration / secrets
 .env
 config.local.toml
