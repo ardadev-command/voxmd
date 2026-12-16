@@ -71,8 +71,14 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         /// ISO language code, or `auto` for detection.
         public var language: String = "auto"
         public var vad: Bool = true
+        /// ggml Silero VAD model. VAD stays off while this is empty.
+        public var vadModelPath: String = ""
         /// Vocabulary hint (project names, jargon).
         public var initialPrompt: String = ""
+        /// Settings for `backend = "remote"`.
+        public var remoteBaseURL: String = "http://localhost:8080/v1"
+        public var remoteModel: String = "whisper-1"
+        public var remoteApiKeyEnv: String = "VOXMD_STT_API_KEY"
 
         public init() {}
 
@@ -80,7 +86,11 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             case backend
             case modelPath = "model_path"
             case language, vad
+            case vadModelPath = "vad_model_path"
             case initialPrompt = "initial_prompt"
+            case remoteBaseURL = "remote_base_url"
+            case remoteModel = "remote_model"
+            case remoteApiKeyEnv = "remote_api_key_env"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -89,7 +99,11 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             modelPath = try c.value(.modelPath, default: modelPath)
             language = try c.value(.language, default: language)
             vad = try c.value(.vad, default: vad)
+            vadModelPath = try c.value(.vadModelPath, default: vadModelPath)
             initialPrompt = try c.value(.initialPrompt, default: initialPrompt)
+            remoteBaseURL = try c.value(.remoteBaseURL, default: remoteBaseURL)
+            remoteModel = try c.value(.remoteModel, default: remoteModel)
+            remoteApiKeyEnv = try c.value(.remoteApiKeyEnv, default: remoteApiKeyEnv)
         }
     }
 

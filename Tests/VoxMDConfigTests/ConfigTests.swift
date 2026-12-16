@@ -57,6 +57,13 @@ import Testing
         #expect(throws: ConfigError.self) { try ConfigLoader.parse("[llm]\ntemperature = 9") }
     }
 
+    @Test func validatesTheRemoteURLOnlyForTheRemoteBackend() throws {
+        _ = try ConfigLoader.parse("[whisper]\nremote_base_url = \"nope\"")
+        #expect(throws: ConfigError.self) {
+            try ConfigLoader.parse("[whisper]\nbackend = \"remote\"\nremote_base_url = \"nope\"")
+        }
+    }
+
     @Test func rejectsUnknownBackend() {
         #expect(throws: ConfigError.self) {
             try ConfigLoader.parse("[whisper]\nbackend = \"quantum\"")

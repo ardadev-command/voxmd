@@ -63,11 +63,16 @@ public enum ConfigLoader {
         if config.whisper.language.trimmingCharacters(in: .whitespaces).isEmpty {
             problems.append("whisper.language must be \"auto\" or a language code such as \"en\"")
         }
-        if let url = URL(string: config.llm.baseURL), let scheme = url.scheme?.lowercased(),
-           ["http", "https"].contains(scheme), url.host?.isEmpty == false {
-            // valid
-        } else {
+        if !isHTTPURL(config.llm.baseURL) {
             problems.append("llm.base_url must be an http(s) URL, got \"\(config.llm.baseURL)\"")
+        }
+        if config.whisper.backend == .remote {
+            if !isHTTPURL(config.whisper.remoteBaseURL) {
+                problems.append("whisper.remote_base_url must be an http(s) URL, got \"\(config.whisper.remoteBaseURL)\"")
+            }
+            if config.whisper.remoteModel.trimmingCharacters(in: .whitespaces).isEmpty {
+                problems.append("whisper.remote_model must not be empty")
+            }
         }
         if config.llm.model.trimmingCharacters(in: .whitespaces).isEmpty {
             problems.append("llm.model must not be empty")
@@ -91,6 +96,11 @@ public enum ConfigLoader {
         if !problems.isEmpty { throw ConfigError.invalid(problems) }
     }
 
+    private static func isHTTPURL(_ text: String) -> Bool {
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return false }
+        return ["http", "https"].contains(scheme) && url.host?.isEmpty == false
+    }
+
     /// A commented config file listing every key with its default value.
     public static func exampleTOML(for config: VoxMDConfig = .default) -> String {
         func quoted(_ value: String) -> String {
@@ -112,8 +122,13 @@ public enum ConfigLoader {
         backend = \(quoted(config.whisper.backend.rawValue))                 # "local" | "remote"
         model_path = \(quoted(config.whisper.modelPath))
         language = \(quoted(config.whisper.language))                 # "auto" or a code such as "en", "tr"
-        vad = \(config.whisper.vad)                          # trim silence before transcribing
+        vad = \(config.whisper.vad)                          # trim silence; needs vad_model_path
+        vad_model_path = \(quoted(config.whisper.vadModelPath))             # ggml Silero VAD model
         initial_prompt = \(quoted(config.whisper.initialPrompt))             # vocabulary hint, e.g. "Swift, Kubernetes"
+        # Used when backend = "remote". The recording is uploaded to this server.
+        remote_base_url = \(quoted(config.whisper.remoteBaseURL))
+        remote_model = \(quoted(config.whisper.remoteModel))
+        remote_api_key_env = \(quoted(config.whisper.remoteApiKeyEnv))
 
         [llm]
         base_url = \(quoted(config.llm.baseURL))   # any OpenAI-compatible endpoint
