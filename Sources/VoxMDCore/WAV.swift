@@ -1,7 +1,13 @@
 import Foundation
 
-public enum WAVError: Error, Equatable {
+public enum WAVError: Error, Equatable, CustomStringConvertible {
     case invalid(String)
+
+    public var description: String {
+        switch self {
+        case .invalid(let reason): "not a supported WAV file (\(reason))"
+        }
+    }
 }
 
 /// WAV reading and writing. Recordings are written as 16-bit PCM mono to keep the journal small.
