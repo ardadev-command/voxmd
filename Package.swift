@@ -89,8 +89,9 @@ let package = Package(
         .executableTarget(
             name: "voxmd",
             dependencies: [
-                "VoxMDConfig",
+                "VoxMDConfig", "VoxMDCore", "VoxMDLLM", "VoxMDStore", "VoxMDWhisper",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "Logging", package: "swift-log"),
             ]
         ),
     ]

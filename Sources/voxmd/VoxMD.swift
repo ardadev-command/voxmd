@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import Logging
 import VoxMDConfig
 
 @main
@@ -8,8 +9,26 @@ struct VoxMD: AsyncParsableCommand {
         commandName: "voxmd",
         abstract: "Hold a key, talk, and get tidy Markdown notes.",
         version: "0.1.0",
-        subcommands: [ConfigCommand.self]
+        subcommands: [Transcribe.self, Retry.self, ConfigCommand.self]
     )
+
+    static func main() async {
+        LoggingSystem.bootstrap { label in
+            var handler = StreamLogHandler.standardError(label: label)
+            handler.logLevel = .error  // commands report failures themselves
+            return handler
+        }
+        do {
+            var command = try parseAsRoot()
+            if var asynchronous = command as? any AsyncParsableCommand {
+                try await asynchronous.run()
+            } else {
+                try command.run()
+            }
+        } catch {
+            exit(withError: error)
+        }
+    }
 }
 
 struct ConfigOptions: ParsableArguments {
