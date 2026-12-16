@@ -43,6 +43,10 @@ let package = Package(
         .target(name: "VoxMDLLM", dependencies: ["VoxMDCore", "VoxMDHTTP"]),
         .testTarget(name: "VoxMDLLMTests", dependencies: ["VoxMDLLM", "VoxMDHTTP", "VoxMDCore"]),
 
+        // Speech to text: whisper.cpp in-process, or a remote OpenAI-compatible server.
+        .target(name: "VoxMDWhisper", dependencies: ["VoxMDCore", "VoxMDHTTP"]),
+        .testTarget(name: "VoxMDWhisperTests", dependencies: ["VoxMDWhisper", "VoxMDHTTP", "VoxMDCore"]),
+
         // TOML configuration: typed model, defaults, validation and platform paths.
         .target(
             name: "VoxMDConfig",
