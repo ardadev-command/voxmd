@@ -21,6 +21,13 @@ jobs:
     container: swift:6.2
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - run: swift --version
       - run: swift build
       - run: swift test
+      - name: Build whisper.cpp
+        run: |
+          apt-get update -qq && apt-get install -y -qq cmake
+          Scripts/build-whisper.sh
+      - run: swift test --traits Whisper
