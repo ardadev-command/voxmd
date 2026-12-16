@@ -35,4 +35,26 @@ enum FileLock {
         defer { _ = flock(descriptor, LOCK_UN) }
         return try body()
     }
+
+    /// Takes the lock without waiting. Returns the locked descriptor, to be passed to `unlock`, or `nil` if
+    /// someone else holds the lock. The kernel drops the lock if the process dies.
+    static func tryLock(at url: URL) throws -> Int32? {
+        // Close-on-exec: a child process must not inherit the descriptor and keep the lock alive.
+        let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw StoreError.lockFailed(path: url.path, errno: errno) }
+
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            if code == EINTR { continue }
+            close(descriptor)
+            if code == EWOULDBLOCK { return nil }
+            throw StoreError.lockFailed(path: url.path, errno: code)
+        }
+        return descriptor
+    }
+
+    static func unlock(_ descriptor: Int32) {
+        _ = flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
 }

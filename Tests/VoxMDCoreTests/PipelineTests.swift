@@ -87,7 +87,7 @@ import Testing
         #expect(await rig.store.calls.isEmpty)
 
         let retried = try await rig.pipeline.retryPending()
-        #expect(retried == [.stored(count: 1)])
+        #expect(retried.outcomes == [.stored(count: 1)])
         #expect(await rig.transcriber.calls == 1)
         let finished = try #require(await rig.journal.entry("ID1"))
         #expect(finished.stage == .done)
@@ -106,7 +106,7 @@ import Testing
         #expect(try #require(await rig.journal.entry("ID1")).stage == .recorded)
 
         let retried = try await rig.pipeline.retryPending()
-        #expect(retried == [.stored(count: 2)])
+        #expect(retried.outcomes == [.stored(count: 2)])
         #expect(await rig.transcriber.calls == 2)
     }
 
@@ -120,7 +120,7 @@ import Testing
         #expect(stalled.items?.count == 2)
 
         let retried = try await rig.pipeline.retryPending()
-        #expect(retried == [.stored(count: 2)])
+        #expect(retried.outcomes == [.stored(count: 2)])
         #expect(await rig.organizer.calls == 1)
         #expect(await rig.store.calls.count == 1)
     }
@@ -137,8 +137,62 @@ import Testing
         _ = try await rig.pipeline.process(.silence())
 
         let outcomes = try await rig.pipeline.retryPending()
-        #expect(outcomes == [.stored(count: 1), .stored(count: 1)])
+        #expect(outcomes.outcomes == [.stored(count: 1), .stored(count: 1)])
         #expect(await rig.store.calls.map(\.sourceID) == ["ID1", "ID2"])
-        #expect(try await rig.pipeline.retryPending().isEmpty)
+        #expect(try await rig.pipeline.retryPending() == RetryReport())
+    }
+
+    @Test func retryLeavesAnEntryClaimedElsewhereAlone() async throws {
+        let rig = Rig()
+        // `begin` claims the entry, as another pipeline would while it works on it.
+        let entry = try await rig.journal.begin(id: "other", clip: .silence(), createdAt: rig.clock.date)
+
+        let report = try await rig.pipeline.retryPending()
+
+        #expect(report == RetryReport(busy: ["other"]))
+        #expect(await rig.transcriber.calls == 0)
+        #expect(await rig.journal.entry("other") == entry)
+        #expect(await rig.journal.claimed == ["other"])
+    }
+
+    @Test func retrySkipsAnEntryThatFinishedAfterItWasListed() async throws {
+        let rig = Rig()
+        _ = try await rig.pipeline.process(.silence())
+        var stale = try #require(await rig.journal.entry("ID1"))
+        stale.stage = .recorded
+        await rig.journal.returnOnNextPending([stale])
+
+        #expect(try await rig.pipeline.retryPending() == RetryReport())
+        #expect(await rig.transcriber.calls == 1)
+        #expect(await rig.store.calls.count == 1)
+    }
+
+    @Test func retryResumesFromThePersistedStageNotTheListedOne() async throws {
+        let rig = Rig(organizer: ScriptedOrganizer([.failure(TestError("down")), .success([.sample()])]))
+        _ = try await rig.pipeline.process(.silence())
+        var stale = try #require(await rig.journal.entry("ID1"))
+        stale.stage = .recorded
+        stale.transcript = nil
+        await rig.journal.returnOnNextPending([stale])
+
+        let report = try await rig.pipeline.retryPending()
+
+        #expect(report.outcomes == [.stored(count: 1)])
+        #expect(await rig.transcriber.calls == 1)
+    }
+
+    @Test func claimIsReleasedWhenAStageFails() async throws {
+        let rig = Rig(organizer: ScriptedOrganizer([.failure(TestError("down"))]))
+        _ = try await rig.pipeline.process(.silence())
+        #expect(await rig.journal.claimed.isEmpty)
+    }
+
+    @Test func claimIsReleasedWhenTheJournalThrows() async throws {
+        let rig = Rig()
+        await rig.journal.failNextSave(with: TestError("read-only"))
+        await #expect(throws: TestError("read-only")) {
+            _ = try await rig.pipeline.process(.silence())
+        }
+        #expect(await rig.journal.claimed.isEmpty)
     }
 }

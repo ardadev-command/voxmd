@@ -61,6 +61,85 @@ import VoxMDCore
         #expect(try await journal.pending().isEmpty)
     }
 
+    @Test func aNewEntryIsClaimedUntilItIsReleased() async throws {
+        let dir = try TempDirectory()
+        let owner = FileJournal(directory: dir.url)
+        let other = FileJournal(directory: dir.url)
+        let entry = try await owner.begin(id: "A", clip: clip(), createdAt: t0)
+
+        #expect(try await other.claim(id: "A") == .busy)
+        #expect(try await owner.claim(id: "A") == .busy)
+        await other.release(id: "A")  // not the holder: must change nothing
+        #expect(try await other.claim(id: "A") == .busy)
+
+        await owner.release(id: "A")
+        #expect(try await other.claim(id: "A") == .claimed(entry))
+        #expect(try await owner.claim(id: "A") == .busy)
+    }
+
+    @Test func claimReturnsWhatThePreviousHolderSaved() async throws {
+        let dir = try TempDirectory()
+        let owner = FileJournal(directory: dir.url)
+        var entry = try await owner.begin(id: "A", clip: clip(), createdAt: t0)
+        entry.stage = .transcribed
+        entry.transcript = Transcript(id: "A", text: "hello", language: "en", createdAt: t0)
+        try await owner.save(entry)
+        await owner.release(id: "A")
+
+        #expect(try await FileJournal(directory: dir.url).claim(id: "A") == .claimed(entry))
+    }
+
+    @Test func finishedAndMissingEntriesCannotBeClaimed() async throws {
+        let dir = try TempDirectory()
+        let journal = FileJournal(directory: dir.url)
+        var entry = try await journal.begin(id: "A", clip: clip(), createdAt: t0)
+        entry.stage = .done
+        try await journal.save(entry)
+        await journal.release(id: "A")
+
+        #expect(try await journal.claim(id: "A") == .notPending)
+        #expect(try await journal.claim(id: "missing") == .notPending)
+        #expect(!dir.exists("A.lock"))
+        #expect(!dir.exists("missing.lock"))
+    }
+
+    @Test func lockFileStaysWhileTheEntryIsPending() async throws {
+        let dir = try TempDirectory()
+        let journal = FileJournal(directory: dir.url)
+        _ = try await journal.begin(id: "A", clip: clip(), createdAt: t0)
+        await journal.release(id: "A")
+
+        #expect(dir.exists("A.lock"))
+    }
+
+    @Test func aLeftoverLockFileDoesNotBlockAClaim() async throws {
+        let dir = try TempDirectory()
+        let journal = FileJournal(directory: dir.url)
+        let entry = JournalEntry(id: "A", createdAt: t0, audioDuration: 1)
+        try await journal.save(entry)
+        try Data().write(to: dir.url.appendingPathComponent("A.lock"))
+
+        #expect(try await journal.claim(id: "A") == .claimed(entry))
+    }
+
+    @Test func onlyOneOfManySimultaneousClaimantsWins() async throws {
+        let dir = try TempDirectory()
+        let owner = FileJournal(directory: dir.url)
+        _ = try await owner.begin(id: "A", clip: clip(), createdAt: t0)
+        await owner.release(id: "A")
+
+        let journals = (0..<32).map { _ in FileJournal(directory: dir.url) }
+        let winners = try await withThrowingTaskGroup(of: Bool.self) { group in
+            for journal in journals {
+                group.addTask {
+                    if case .claimed = try await journal.claim(id: "A") { true } else { false }
+                }
+            }
+            return try await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+        }
+        #expect(winners == 1)
+    }
+
     @Test func pruneRemovesOnlyOldAudioOfFinishedEntries() async throws {
         let dir = try TempDirectory()
         let journal = FileJournal(directory: dir.url)

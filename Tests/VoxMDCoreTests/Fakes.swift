@@ -63,15 +63,35 @@ actor RecordingStore: NoteStore {
 actor InMemoryJournal: Journal {
     private var entries: [String: JournalEntry] = [:]
     private var clips: [String: AudioClip] = [:]
+    private(set) var claimed: Set<String> = []
+    private var saveFailures: [TestError] = []
+    private var staleSnapshot: [JournalEntry]?
 
     func begin(id: String, clip: AudioClip, createdAt: Date) async throws -> JournalEntry {
         let entry = JournalEntry(id: id, createdAt: createdAt, audioDuration: clip.duration)
         entries[id] = entry
         clips[id] = clip
+        claimed.insert(id)
         return entry
     }
 
-    func save(_ entry: JournalEntry) async throws { entries[entry.id] = entry }
+    func save(_ entry: JournalEntry) async throws {
+        if !saveFailures.isEmpty { throw saveFailures.removeFirst() }
+        entries[entry.id] = entry
+    }
+
+    func claim(id: String) async throws -> JournalClaim {
+        guard let entry = entries[id], entry.stage != .done else { return .notPending }
+        guard claimed.insert(id).inserted else { return .busy }
+        return .claimed(entry)
+    }
+
+    func release(id: String) async { claimed.remove(id) }
+
+    func failNextSave(with error: TestError) { saveFailures.append(error) }
+
+    /// Makes the next `pending()` return `snapshot`, as if the entries changed right after they were listed.
+    func returnOnNextPending(_ snapshot: [JournalEntry]) { staleSnapshot = snapshot }
 
     func audio(for entry: JournalEntry) async throws -> AudioClip {
         guard let clip = clips[entry.id] else { throw TestError("missing audio") }
@@ -79,7 +99,11 @@ actor InMemoryJournal: Journal {
     }
 
     func pending() async throws -> [JournalEntry] {
-        entries.values.filter { $0.stage != .done }.sorted { $0.createdAt < $1.createdAt }
+        if let snapshot = staleSnapshot {
+            staleSnapshot = nil
+            return snapshot
+        }
+        return entries.values.filter { $0.stage != .done }.sorted { $0.createdAt < $1.createdAt }
     }
 
     func entry(_ id: String) -> JournalEntry? { entries[id] }

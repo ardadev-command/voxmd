@@ -50,12 +50,31 @@ public struct JournalEntry: Sendable, Codable, Equatable {
     }
 }
 
+/// The result of asking for the exclusive right to process a journal entry.
+public enum JournalClaim: Sendable, Equatable {
+    /// The caller now holds the entry, returned as it is persisted at this moment.
+    case claimed(JournalEntry)
+    /// Another worker, in this process or another one, is processing the entry.
+    case busy
+    /// The entry is `done` or no longer exists.
+    case notPending
+}
+
 /// Durable record of every recording, so a failure in a later stage never loses what was said.
+///
+/// An entry may only be processed while it is claimed. A claim excludes every other claimant of the same
+/// entry, including other processes, and does not outlive the process that holds it.
 public protocol Journal: Sendable {
-    /// Persists the audio and creates an entry in the `recorded` stage.
+    /// Persists the audio and creates an entry in the `recorded` stage. The entry is claimed by the caller
+    /// before it becomes visible to `pending()`.
     func begin(id: String, clip: AudioClip, createdAt: Date) async throws -> JournalEntry
     func save(_ entry: JournalEntry) async throws
     func audio(for entry: JournalEntry) async throws -> AudioClip
-    /// Entries that are not `done`, oldest first.
+    /// Entries that are not `done`, oldest first, whether or not they are claimed.
     func pending() async throws -> [JournalEntry]
+    /// Tries to claim an entry without waiting. The entry is read after the claim is taken, so it reflects
+    /// everything the previous holder saved.
+    func claim(id: String) async throws -> JournalClaim
+    /// Gives up a claim taken by `begin` or `claim`.
+    func release(id: String) async
 }

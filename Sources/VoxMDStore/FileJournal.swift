@@ -3,11 +3,16 @@ import Logging
 import VoxMDCore
 
 /// Journal stored as `<id>.json` + `<id>.wav` files in one directory.
+///
+/// A claim is a `flock` on `<id>.lock`. The lock file is deleted only once the entry is `done`: from then on
+/// every claimant answers `notPending`, whether it locked the deleted file or a new one.
 public actor FileJournal: Journal {
     private let directory: URL
     private let logger: Logger
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    /// Locked descriptors of the entries claimed through this instance.
+    private var claims: [String: Int32] = [:]
 
     public init(directory: URL, logger: Logger = Logger(label: "voxmd.journal")) {
         self.directory = directory
@@ -28,8 +33,53 @@ public actor FileJournal: Journal {
         // Audio first: if we crash between the two writes, the recording is still on disk.
         try WAV.encode(clip).write(to: audioURL(id), options: .atomic)
         let entry = JournalEntry(id: id, createdAt: createdAt, audioDuration: clip.duration)
-        try write(entry)
+        // Lock before the JSON exists: the moment it does, `voxmd retry` can see the entry.
+        let descriptor: Int32
+        do {
+            guard let locked = try FileLock.tryLock(at: lockURL(id)) else {
+                throw StoreError.lockFailed(path: lockURL(id).path, errno: EWOULDBLOCK)
+            }
+            descriptor = locked
+        } catch {
+            // Without a lock we must not process the entry, but it can still be left for `retry`.
+            try? write(entry)
+            throw error
+        }
+        do {
+            try write(entry)
+        } catch {
+            FileLock.unlock(descriptor)
+            throw error
+        }
+        claims[id] = descriptor
         return entry
+    }
+
+    public func claim(id: String) async throws -> JournalClaim {
+        guard claims[id] == nil else { return .busy }
+        guard FileManager.default.fileExists(atPath: entryURL(id).path) else { return .notPending }
+        guard let descriptor = try FileLock.tryLock(at: lockURL(id)) else { return .busy }
+
+        let entry: JournalEntry
+        do {
+            entry = try read(entryURL(id))
+        } catch {
+            FileLock.unlock(descriptor)
+            throw error
+        }
+        guard entry.stage != .done else {
+            removeLockFile(id)
+            FileLock.unlock(descriptor)
+            return .notPending
+        }
+        claims[id] = descriptor
+        return .claimed(entry)
+    }
+
+    public func release(id: String) async {
+        guard let descriptor = claims.removeValue(forKey: id) else { return }
+        if (try? read(entryURL(id)))?.stage == .done { removeLockFile(id) }
+        FileLock.unlock(descriptor)
     }
 
     public func save(_ entry: JournalEntry) async throws {
@@ -63,6 +113,15 @@ public actor FileJournal: Journal {
 
     private func entryURL(_ id: String) -> URL { directory.appendingPathComponent("\(id).json") }
     private func audioURL(_ id: String) -> URL { directory.appendingPathComponent("\(id).wav") }
+    private func lockURL(_ id: String) -> URL { directory.appendingPathComponent("\(id).lock") }
+
+    private func removeLockFile(_ id: String) {
+        try? FileManager.default.removeItem(at: lockURL(id))
+    }
+
+    private func read(_ url: URL) throws -> JournalEntry {
+        try decoder.decode(JournalEntry.self, from: Data(contentsOf: url))
+    }
 
     private func write(_ entry: JournalEntry) throws {
         try encoder.encode(entry).write(to: entryURL(entry.id), options: .atomic)
@@ -75,7 +134,7 @@ public actor FileJournal: Journal {
         var entries: [JournalEntry] = []
         for file in files where file.pathExtension == "json" {
             do {
-                entries.append(try decoder.decode(JournalEntry.self, from: Data(contentsOf: file)))
+                entries.append(try read(file))
             } catch {
                 logger.warning("Skipping unreadable journal entry", metadata: [
                     "file": "\(file.lastPathComponent)", "error": "\(error)",

@@ -155,12 +155,21 @@ public protocol Journal: Sendable {
     func save(_ entry: JournalEntry) async throws
     func audio(for entry: JournalEntry) async throws -> AudioClip
     func pending() async throws -> [JournalEntry]       // not yet `done`, oldest first
+    func claim(id: String) async throws -> JournalClaim // .claimed(entry) | .busy | .notPending
+    func release(id: String) async
 }
 ```
 
 `NoteCategory` is not called `Category` because that name is ambiguous with an Objective-C runtime type on Apple
 platforms. A journal entry moves through the stages `recorded → transcribed → organized → done`; each stage is saved
 before the next starts, and `Pipeline.retryPending()` resumes an entry from the stage it reached.
+
+An entry is only processed while it is **claimed**, so the daemon and a `voxmd retry` in another process never work on
+the same recording at once. `begin` returns the entry already claimed (before it is visible to `pending()`);
+`retryPending()` claims each listed entry without waiting, skips the ones that are busy and resumes from the state read
+after the claim was taken, not from the listing. `FileJournal` implements a claim as a `flock` on `inbox/<id>.lock`:
+the kernel releases it if the process dies, so there are no stale claims to expire. The lock file is deleted only after
+the entry is `done`.
 
 ---
 
@@ -434,9 +443,6 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
    made customizable in config.
 5. **Swift 6 strict concurrency:** C callbacks and the blocking `whisper_full` call need care at `Sendable`
    boundaries; the whisper.cpp context is confined to one serial queue.
-6. **`retry` alongside live processing:** the journal does not mark entries as in flight, so `voxmd retry` run while
-   another voxmd process is still working on an entry would process that entry a second time. This needs a per-entry
-   claim before the phase 2 daemon ships.
 
 ## 10. Research notes (verified 2026-12-15)
 - whisper.cpp latest release is **v1.9.6** (2026-11-23); this tag has no root `Package.swift`, and the README points

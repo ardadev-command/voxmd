@@ -77,9 +77,9 @@ struct Retry: AsyncParsableCommand {
 
     func run() async throws {
         let runtime = Runtime(config: try options.load())
-        let outcomes: [PipelineOutcome]
+        let report: RetryReport
         do {
-            outcomes = try await runtime.pipeline.retryPending()
+            report = try await runtime.pipeline.retryPending()
         } catch {
             await runtime.shutdown()
             printError("Could not read or update the journal: \(error)")
@@ -87,8 +87,12 @@ struct Retry: AsyncParsableCommand {
         }
         await runtime.shutdown()
 
+        for id in report.busy {
+            print("\(id): being processed by another voxmd process, skipped.")
+        }
+        let outcomes = report.outcomes
         guard !outcomes.isEmpty else {
-            print("Nothing to retry.")
+            if report.busy.isEmpty { print("Nothing to retry.") }
             return
         }
 

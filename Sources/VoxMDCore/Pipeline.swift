@@ -8,10 +8,25 @@ public enum PipelineOutcome: Sendable, Equatable {
     case deferred(entryID: String, message: String)
 }
 
+/// What `Pipeline.retryPending()` did.
+public struct RetryReport: Sendable, Equatable {
+    /// One outcome per entry this call processed, oldest first.
+    public var outcomes: [PipelineOutcome]
+    /// Entries left alone because another worker was processing them.
+    public var busy: [String]
+
+    public init(outcomes: [PipelineOutcome] = [], busy: [String] = []) {
+        self.outcomes = outcomes
+        self.busy = busy
+    }
+}
+
 /// Turns a recording into Markdown notes: journal → transcribe → organise → store.
 ///
 /// Every stage is persisted before the next one starts, so a failure (LLM unreachable, disk error,
 /// crash) leaves the entry in the journal at the stage it reached and `retryPending()` resumes from there.
+/// An entry is claimed in the journal for as long as it is being worked on, so pipelines sharing a journal,
+/// even from different processes, never process the same entry at the same time.
 public actor Pipeline {
     private let transcriber: any Transcriber
     private let organizer: any Organizer
@@ -46,16 +61,36 @@ public actor Pipeline {
     /// only a failure to write the journal itself is thrown, because then nothing is safe.
     public func process(_ clip: AudioClip) async throws -> PipelineOutcome {
         let entry = try await journal.begin(id: makeID(), clip: clip, createdAt: now())
-        return try await advance(entry)
+        return try await advanceClaimed(entry)
     }
 
-    /// Resumes every unfinished journal entry, oldest first.
-    public func retryPending() async throws -> [PipelineOutcome] {
-        var outcomes: [PipelineOutcome] = []
-        for entry in try await journal.pending() {
-            outcomes.append(try await advance(entry))
+    /// Resumes every unfinished journal entry that nobody else is working on, oldest first.
+    public func retryPending() async throws -> RetryReport {
+        var report = RetryReport()
+        for candidate in try await journal.pending() {
+            // `candidate` may be stale by now; only the entry returned with the claim is safe to resume.
+            switch try await journal.claim(id: candidate.id) {
+            case .claimed(let entry):
+                report.outcomes.append(try await advanceClaimed(entry))
+            case .busy:
+                report.busy.append(candidate.id)
+            case .notPending:
+                continue
+            }
         }
-        return outcomes
+        return report
+    }
+
+    /// Runs `advance` on an entry this pipeline has claimed and releases the claim afterwards.
+    private func advanceClaimed(_ entry: JournalEntry) async throws -> PipelineOutcome {
+        do {
+            let outcome = try await advance(entry)
+            await journal.release(id: entry.id)
+            return outcome
+        } catch {
+            await journal.release(id: entry.id)
+            throw error
+        }
     }
 
     private func advance(_ start: JournalEntry) async throws -> PipelineOutcome {
