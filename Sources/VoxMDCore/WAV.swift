@@ -4,7 +4,7 @@ public enum WAVError: Error, Equatable {
     case invalid(String)
 }
 
-/// 16-bit PCM mono WAV encoding, used to keep raw recordings in the journal.
+/// WAV reading and writing. Recordings are written as 16-bit PCM mono to keep the journal small.
 public enum WAV {
     public static func encode(_ clip: AudioClip) -> Data {
         let dataSize = clip.samples.count * 2
@@ -35,6 +35,8 @@ public enum WAV {
         return Data(bytes)
     }
 
+    /// Decodes 16-bit PCM or 32-bit float WAV data. Multiple channels are averaged into one;
+    /// the sample rate is left as found (see `AudioClip.resampled(to:)`).
     public static func decode(_ data: Data) throws -> AudioClip {
         let bytes = [UInt8](data)
         guard bytes.count >= 12,
@@ -45,7 +47,7 @@ public enum WAV {
         func read16(_ offset: Int) -> Int { Int(bytes[offset]) | Int(bytes[offset + 1]) << 8 }
         func read32(_ offset: Int) -> Int { read16(offset) | read16(offset + 2) << 16 }
 
-        var sampleRate: Int?
+        var format: (encoding: SampleEncoding, channels: Int, sampleRate: Int)?
         var offset = 12
         while offset + 8 <= bytes.count {
             let id = String(decoding: bytes[offset..<offset + 4], as: UTF8.self)
@@ -53,28 +55,55 @@ public enum WAV {
             let body = offset + 8
             switch id {
             case "fmt ":
-                guard body + 16 <= bytes.count else { throw WAVError.invalid("truncated fmt chunk") }
-                guard read16(body) == 1, read16(body + 2) == 1, read16(body + 14) == 16 else {
-                    throw WAVError.invalid("only 16-bit PCM mono is supported")
+                guard size >= 16, body + 16 <= bytes.count else { throw WAVError.invalid("truncated fmt chunk") }
+                var tag = read16(body)
+                if tag == 0xFFFE {  // WAVE_FORMAT_EXTENSIBLE: the real tag starts the sub-format GUID
+                    guard size >= 26, body + 26 <= bytes.count else { throw WAVError.invalid("truncated fmt chunk") }
+                    tag = read16(body + 24)
                 }
-                sampleRate = read32(body + 4)
+                let channels = read16(body + 2)
+                let sampleRate = read32(body + 4)
+                guard channels > 0, sampleRate > 0 else {
+                    throw WAVError.invalid("channel count and sample rate must be positive")
+                }
+                switch (tag, read16(body + 14)) {
+                case (1, 16): format = (.int16, channels, sampleRate)
+                case (3, 32): format = (.float32, channels, sampleRate)
+                default: throw WAVError.invalid("only 16-bit PCM and 32-bit float are supported")
+                }
             case "data":
-                guard let sampleRate else { throw WAVError.invalid("data chunk before fmt chunk") }
+                guard let format else { throw WAVError.invalid("data chunk before fmt chunk") }
                 let end = min(body + size, bytes.count)
+                let width = format.encoding == .int16 ? 2 : 4
+                let frameSize = width * format.channels
+                let frames = (end - body) / frameSize
                 var samples = [Float]()
-                samples.reserveCapacity((end - body) / 2)
-                var index = body
-                while index + 1 < end {
-                    let value = Int16(bitPattern: UInt16(read16(index)))
-                    samples.append(Float(value) / Float(Int16.max))
-                    index += 2
+                samples.reserveCapacity(frames)
+                for frame in 0..<frames {
+                    var sum: Float = 0
+                    for channel in 0..<format.channels {
+                        let index = body + frame * frameSize + channel * width
+                        switch format.encoding {
+                        case .int16:
+                            sum += Float(Int16(bitPattern: UInt16(read16(index)))) / Float(Int16.max)
+                        case .float32:
+                            let value = Float(bitPattern: UInt32(read32(index)))
+                            sum += value.isFinite ? value : 0
+                        }
+                    }
+                    samples.append(max(-1, min(1, sum / Float(format.channels))))
                 }
-                return AudioClip(samples: samples, sampleRate: sampleRate)
+                return AudioClip(samples: samples, sampleRate: format.sampleRate)
             default:
                 break
             }
             offset = body + size + (size % 2)
         }
         throw WAVError.invalid("no data chunk")
+    }
+
+    private enum SampleEncoding {
+        case int16
+        case float32
     }
 }
