@@ -89,6 +89,7 @@ voxmd/
 │   ├── CWhisper/               # systemLibrary / modulemap: exposes whisper.h to Swift
 │   ├── CMiniaudio/             # miniaudio.h + thin C shim (callback → ring buffer)
 │   ├── CInputShim/             # (Linux only) C shim for <linux/input.h> macros / ioctls
+│   ├── VoxMDHTTP/              # HTTP transport protocol + AsyncHTTPClient implementation
 │   ├── VoxMDCore/              # pure Swift: models, protocols, Pipeline, Coordinator, journal port
 │   ├── VoxMDConfig/            # TOML config model, validation, platform paths (depends on TOMLKit only)
 │   ├── VoxMDAudio/             # MiniaudioRecorder, WAV writer
@@ -105,8 +106,8 @@ voxmd/
 Dependency direction: `voxmd → {Config, Platform, Audio, Whisper, LLM, Store} → Core`. `Core` knows no C library and no
 platform API; the whole outside world sits behind protocols, so Pipeline tests run against fake components.
 
-**Status:** `VoxMDCore`, `VoxMDStore`, `VoxMDConfig` and `voxmd` exist today (phase 0). `CWhisper`, `CMiniaudio`,
-`CInputShim`, `VoxMDAudio`, `VoxMDWhisper`, `VoxMDLLM` and `VoxMDPlatform` arrive in later phases.
+**Status:** everything needed to process an audio file exists (phases 0 and 1). `CMiniaudio`, `CInputShim`,
+`VoxMDAudio` and `VoxMDPlatform` arrive with live recording in phases 2 and 3.
 
 ### Core protocols (`VoxMDCore`)
 
@@ -209,7 +210,9 @@ serial worker, so a new recording can start while earlier ones are still being p
   routes are CMake and, for Apple platforms, an XCFramework. Therefore:
   - `Scripts/build-whisper.sh` builds whisper.cpp **statically** with CMake (macOS: Metal + Accelerate; Linux: CPU,
     optionally `-DGGML_VULKAN=1` / `-DGGML_CUDA=1`),
-  - `CWhisper` is a `systemLibrary` target (modulemap + `whisper.h`) that links that output.
+  - `CWhisper` is a `systemLibrary` target (modulemap + `whisper.h`), and `VoxMDWhisper` links that output,
+  - both are gated behind the `Whisper` package trait: `swift build` works without cmake or the submodule, and
+    `swift build --traits Whisper` produces a binary with local transcription.
   - Alternative: on macOS use the release XCFramework as a `binaryTarget`. Linux still needs CMake, so a single path
     (CMake) is preferred over two.
 - **Calls:** `whisper_init_from_file_with_params` runs once and the context is **kept warm** for the daemon's lifetime
@@ -220,8 +223,8 @@ serial worker, so a new recording can start while earlier ones are still being p
 - **Language:** configurable (`language = "auto"` or an explicit code such as `"en"`, `"tr"`). Pinning the language is
   more reliable than auto-detection on short clips. `initial_prompt` accepts a vocabulary hint (project names,
   jargon) to improve recognition of technical terms.
-- **VAD:** whisper.cpp's Silero VAD support is enabled so silences in rambling speech — and the text Whisper tends to
-  hallucinate over silence — are trimmed.
+- **VAD:** whisper.cpp's Silero VAD support trims silences in rambling speech — and the text Whisper tends to
+  hallucinate over silence. It needs a separate model and is enabled by setting `whisper.vad_model_path`.
 - **Fallback implementation:** `RemoteTranscriber` implements the same protocol over
   `POST /v1/audio/transcriptions` (whisper-server / faster-whisper-server / any OpenAI-compatible server). If the C
   integration is delayed, the MVP can run on this.
@@ -296,7 +299,7 @@ Commands (`swift-argument-parser`):
 | `voxmd doctor` | Check permissions, microphone, model file, LLM reachability, hotkey device |
 | `voxmd models pull\|list` | Manage Whisper models |
 | `voxmd retry` | Reprocess pending recordings |
-| `voxmd config init\|path` | Generate an example TOML |
+| `voxmd config init\|path\|check` | Create, locate and validate the TOML config |
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
 - **Service:** a `LaunchAgent` plist on macOS, a `systemd --user` unit on Linux (`voxmd service install`).
@@ -324,7 +327,11 @@ backend = "local"           # "local" | "remote"
 model_path = "~/.local/share/voxmd/models/ggml-large-v3-turbo-q5_0.bin"
 language = "auto"           # or an explicit code: "en", "tr", ...
 vad = true
+vad_model_path = ""         # ggml Silero VAD model; VAD is off while empty
 initial_prompt = "Swift, SwiftPM, Kubernetes, Whisper, Markdown"
+remote_base_url = "http://localhost:8080/v1"   # used when backend = "remote"
+remote_model = "whisper-1"
+remote_api_key_env = "VOXMD_STT_API_KEY"
 
 [llm]
 base_url = "http://localhost:11434/v1"   # Ollama; for OpenAI use https://api.openai.com/v1
@@ -344,9 +351,9 @@ keep_audio_days = 7
 
 ## 6. `Package.swift` sketch
 
-> Target sketch of the full manifest. The checked-in `Package.swift` is the source of truth and currently contains only
-> the phase 0 targets (`VoxMDCore`, `VoxMDStore`, `VoxMDConfig`, `voxmd`); C targets, `VoxMDAudio`, `VoxMDWhisper`,
-> `VoxMDLLM`, `VoxMDPlatform` and the AsyncHTTPClient dependency are added in their phases.
+> Original sketch of the full manifest, kept to show the intended target graph. The checked-in `Package.swift` is the
+> source of truth (tools version, traits, linker settings); `CMiniaudio`, `CInputShim`, `VoxMDAudio` and `VoxMDPlatform`
+> are still to be added.
 
 ```swift
 // swift-tools-version: 6.0
@@ -408,7 +415,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 | Phase | Scope | Exit criterion |
 |---|---|---|
 | **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
-| **1 – End to end from a file** | `RemoteTranscriber` or whisper.cpp, LLM client, `voxmd transcribe file.wav` | WAV → correct Markdown |
+| **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
 | **2 – macOS live** | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent | Hold Right Option → note appears within moments |
 | **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
 | **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
@@ -416,8 +423,8 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 ---
 
 ## 9. Open risks and decision points
-1. **whisper.cpp without SwiftPM support:** the CMake + `systemLibrary` route adds a build step — `swift build` alone is
-   not enough (`Scripts/build-whisper.sh` must run first). Vendoring the sources as a C++ target is possible but
+1. **whisper.cpp without SwiftPM support:** the CMake + `systemLibrary` route adds a build step for local
+   transcription (`Scripts/build-whisper.sh`, then `--traits Whisper`). Vendoring the sources as a C++ target is possible but
    fragile because of ggml backend flags, so it is not recommended initially.
 2. **Hotkey on Wayland:** evdev requires `input` group membership (this must be stated clearly at first setup). The
    portal route depends on the compositor.
@@ -426,7 +433,10 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 4. **LLM categorization quality** varies with small local models; few-shot examples will be added to the prompt and
    made customizable in config.
 5. **Swift 6 strict concurrency:** C callbacks and the blocking `whisper_full` call need care at `Sendable`
-   boundaries; the C side will be confined to a single thread.
+   boundaries; the whisper.cpp context is confined to one serial queue.
+6. **`retry` alongside live processing:** the journal does not mark entries as in flight, so `voxmd retry` run while
+   another voxmd process is still working on an entry would process that entry a second time. This needs a per-entry
+   claim before the phase 2 daemon ships.
 
 ## 10. Research notes (verified 2026-12-15)
 - whisper.cpp latest release is **v1.9.6** (2026-11-23); this tag has no root `Package.swift`, and the README points

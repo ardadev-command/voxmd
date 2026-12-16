@@ -22,6 +22,16 @@ swift run voxmd --help
 
 Swift 6.2+ is required (dependency versions pinned in `Package.resolved` need it).
 
+Local transcription is behind the `Whisper` package trait. A plain build needs neither cmake nor the submodule; to
+build or test the whisper.cpp integration:
+
+```bash
+Scripts/build-whisper.sh          # once; needs cmake
+swift test --traits Whisper
+```
+
+Changes to `VoxMDWhisper`, `CWhisper` or the linker settings must be tested both with and without the trait.
+
 Linux is a first-class target and macOS-only success proves nothing about it (Foundation, Glibc and the linker all
 differ). If Docker is available, verify in a container before calling work done:
 
@@ -34,6 +44,10 @@ docker run --rm -v "$PWD":/src:ro swift:6.2 bash -c 'mkdir /work && cd /src && t
 - `Sources/VoxMDCore` — models, ports (protocols), `Pipeline`, `Coordinator`. Pure Swift.
 - `Sources/VoxMDStore` — `MarkdownStore` (output files) and `FileJournal` (crash-safe recordings).
 - `Sources/VoxMDConfig` — TOML config model, defaults, validation, platform paths.
+- `Sources/VoxMDHTTP` — HTTP transport protocol and its AsyncHTTPClient implementation. Fake it in tests.
+- `Sources/VoxMDLLM` — `Organizer` for OpenAI-compatible chat completions: prompt, output-mode fallback, reply parsing.
+- `Sources/VoxMDWhisper` — `Transcriber` implementations: in-process whisper.cpp (`CWhisper`) and a remote server.
+- `Vendor/whisper.cpp` — pinned submodule. Do not edit; `Vendor/build/` is generated.
 - `Sources/voxmd` — CLI entry point and the only place where concrete implementations are wired together.
 - `Tests/<Target>Tests` — swift-testing (`import Testing`), not XCTest.
 

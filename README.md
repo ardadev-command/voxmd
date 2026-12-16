@@ -5,26 +5,51 @@ it into clean Markdown files: **To-dos**, **Project Ideas** and **Tech Notes**.
 
 Targets macOS and Linux, written in Swift 6.
 
-> **Status:** early development. The domain pipeline, Markdown store, journal and configuration are in place and
-> tested; audio capture, Whisper, the LLM client and the hotkey layers are planned. See [ARCHITECTURE.md](ARCHITECTURE.md)
-> for the design, library choices and roadmap.
+> **Status:** early development. You can already turn a WAV file into notes. Live recording with a hotkey is next; see
+> the roadmap in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Build and test
+
+Requires Swift 6.2 or newer (the dependency versions pinned in `Package.resolved` need the 6.2 toolchain).
 
 ```bash
 swift build
 swift test
 ```
 
-Requires Swift 6.2 or newer (the dependency versions pinned in `Package.resolved` need the 6.2 toolchain).
-
-## Try the CLI
+That build can transcribe through a remote server. For local transcription with whisper.cpp (needs cmake):
 
 ```bash
-swift run voxmd config init     # write a commented example config
-swift run voxmd config check    # validate it
-swift run voxmd config path     # show where the config file lives
+Scripts/build-whisper.sh
+swift build --traits Whisper
 ```
+
+## Use
+
+1. Create a config file and open it:
+
+   ```bash
+   swift run voxmd config init
+   swift run voxmd config path
+   ```
+
+2. Choose how speech is transcribed:
+   - **Locally:** download a ggml model from [ggerganov/whisper.cpp on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp)
+     (for example `ggml-large-v3-turbo-q5_0.bin`) and point `whisper.model_path` at it.
+   - **Remotely:** set `whisper.backend = "remote"` and `whisper.remote_base_url` to a server with an OpenAI-compatible
+     `/audio/transcriptions` endpoint. The recording is uploaded to that server.
+
+3. Point `[llm]` at any OpenAI-compatible server. The default is Ollama on `localhost`. If the server needs a key, export
+   it in the variable named by `llm.api_key_env` (`VOXMD_API_KEY` by default).
+
+4. Turn a recording into notes:
+
+   ```bash
+   swift run --traits Whisper voxmd transcribe memo.wav
+   ```
+
+   Notes are appended to `todos.md`, `project-ideas.md` and `tech-notes.md` in `~/Documents/VoxMD`. If a step fails
+   (for example the LLM is not running), the recording is kept and `voxmd retry` finishes it later.
 
 ## Layout
 
@@ -33,4 +58,7 @@ swift run voxmd config path     # show where the config file lives
 | `VoxMDCore` | Domain models, ports (protocols), `Pipeline`, `Coordinator` |
 | `VoxMDStore` | `MarkdownStore` (output files) and `FileJournal` (crash-safe recordings) |
 | `VoxMDConfig` | TOML configuration, validation, platform paths |
+| `VoxMDWhisper` | Speech to text: whisper.cpp or a remote server |
+| `VoxMDLLM` | Note extraction with an OpenAI-compatible LLM |
+| `VoxMDHTTP` | HTTP transport shared by the two clients |
 | `voxmd` | Command-line entry point |
