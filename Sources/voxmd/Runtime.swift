@@ -9,8 +9,11 @@ import VoxMDWhisper
 struct Runtime {
     let pipeline: Pipeline
     let outputDirectory: URL
+    let inbox: SharedInbox
 
     private let journal: FileJournal
+    /// Where entries were kept before the inbox was split per machine. Only pruned, never processed from.
+    private let unownedJournal: FileJournal
     private let keepAudioDays: Int
     private let whisper: WhisperTranscriber?
 
@@ -49,8 +52,11 @@ struct Runtime {
             timeoutSeconds: config.llm.timeoutSeconds
         ))
 
-        let journal = FileJournal(directory: layout.inboxDirectory)
+        let inbox = SharedInbox(directory: layout.inboxDirectory, machine: MachineID.current())
+        let journal = FileJournal(directory: inbox.ownDirectory)
+        self.inbox = inbox
         self.journal = journal
+        self.unownedJournal = FileJournal(directory: layout.inboxDirectory)
         self.outputDirectory = layout.root
         self.keepAudioDays = config.output.keepAudioDays
         self.pipeline = Pipeline(
@@ -71,6 +77,7 @@ struct Runtime {
         let cutoff = Date(timeIntervalSinceNow: -Double(keepAudioDays) * 86_400)
         do {
             try await journal.pruneAudio(createdBefore: cutoff)
+            try await unownedJournal.pruneAudio(createdBefore: cutoff)
         } catch {
             printError("warning: could not delete old recordings: \(error)")
         }

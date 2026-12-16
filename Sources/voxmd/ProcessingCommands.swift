@@ -70,16 +70,44 @@ struct Transcribe: AsyncParsableCommand {
 
 struct Retry: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Finish recordings that could not be processed earlier."
+        abstract: "Finish recordings that could not be processed earlier.",
+        discussion: """
+            Only recordings made on this machine are processed. If the notes folder is synced, unfinished \
+            recordings from other machines are listed, and can be taken over with --adopt.
+            """
     )
 
     @OptionGroup var options: ConfigOptions
 
+    @Option(
+        name: .long,
+        help: ArgumentHelp(
+            "Take over an unfinished recording from another machine. Can be repeated.",
+            discussion: "Only do this if that machine will not finish it itself, or the notes may be saved twice.",
+            valueName: "id"
+        )
+    )
+    var adopt: [String] = []
+
     func run() async throws {
         let runtime = Runtime(config: try options.load())
+        var adoptionFailed = false
         let report: RetryReport
+        let foreign: [JournalEntry]
         do {
+            for id in adopt {
+                switch try await runtime.inbox.adopt(id: id) {
+                case .adopted:
+                    continue
+                case .busy:
+                    printError("\(id): being processed by another voxmd process, not adopted.")
+                case .notFound:
+                    printError("\(id): no unfinished recording from another machine has this ID.")
+                }
+                adoptionFailed = true
+            }
             report = try await runtime.pipeline.retryPending()
+            foreign = try await runtime.inbox.foreignPending()
         } catch {
             await runtime.shutdown()
             printError("Could not read or update the journal: \(error)")
@@ -90,10 +118,17 @@ struct Retry: AsyncParsableCommand {
         for id in report.busy {
             print("\(id): being processed by another voxmd process, skipped.")
         }
+        let failed = summarize(report)
+        if !foreign.isEmpty { describe(foreign) }
+        if failed || adoptionFailed { throw ExitCode.failure }
+    }
+
+    /// Prints what happened to this machine's recordings. Returns whether any of them is still failing.
+    private func summarize(_ report: RetryReport) -> Bool {
         let outcomes = report.outcomes
         guard !outcomes.isEmpty else {
             if report.busy.isEmpty { print("Nothing to retry.") }
-            return
+            return false
         }
 
         var saved = 0
@@ -111,6 +146,15 @@ struct Retry: AsyncParsableCommand {
             }
         }
         print("Recordings: \(outcomes.count). Notes saved: \(saved). Without notes: \(empty). Still pending: \(failed).")
-        if failed > 0 { throw ExitCode.failure }
+        return failed > 0
+    }
+
+    private func describe(_ foreign: [JournalEntry]) {
+        print("")
+        print("Unfinished recordings from another machine or an older voxmd, left alone:")
+        for entry in foreign {
+            print("  \(entry.id)  \(entry.createdAt.formatted(.iso8601))")
+        }
+        print("If the machine that made one will not finish it, take it over with: voxmd retry --adopt <id>")
     }
 }

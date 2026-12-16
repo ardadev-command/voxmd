@@ -171,6 +171,12 @@ after the claim was taken, not from the listing. `FileJournal` implements a clai
 the kernel releases it if the process dies, so there are no stale claims to expire. The lock file is deleted only after
 the entry is `done`.
 
+A `flock` does not cross machines, and the notes folder may be synced by iCloud or Dropbox, which offer nothing atomic
+to build a distributed lock on. Each machine therefore journals into `inbox/<machine-id>/` and only processes what is
+in there (`SharedInbox`). The ID is a hash of the OS machine identifier. Unfinished entries of other machines, and
+entries directly in `inbox/` from before it was split, are listed by `voxmd retry` and only processed after an explicit
+`voxmd retry --adopt <id>`, since only the user knows that the other machine is not coming back.
+
 ---
 
 ## 4. Component details
@@ -265,6 +271,7 @@ VoxMD/
 ├── project-ideas.md    # Project Ideas
 ├── tech-notes.md       # Tech Notes
 └── .voxmd/             # journal, raw transcripts, WAVs (optional retention period)
+    └── inbox/<machine-id>/
 ```
 
 Format (new entries are appended under the current day's section):
@@ -307,7 +314,7 @@ Commands (`swift-argument-parser`):
 | `voxmd record start\|stop\|toggle` | External trigger over a socket |
 | `voxmd doctor` | Check permissions, microphone, model file, LLM reachability, hotkey device |
 | `voxmd models pull\|list` | Manage Whisper models |
-| `voxmd retry` | Reprocess pending recordings |
+| `voxmd retry [--adopt <id>]` | Reprocess this machine's pending recordings, optionally taking over one from another machine |
 | `voxmd config init\|path\|check` | Create, locate and validate the TOML config |
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
@@ -443,6 +450,10 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
    made customizable in config.
 5. **Swift 6 strict concurrency:** C callbacks and the blocking `whisper_full` call need care at `Sendable`
    boundaries; the whisper.cpp context is confined to one serial queue.
+6. **Output files in a synced folder:** recordings are owned by one machine, but `todos.md` and the other output files
+   are shared and rewritten atomically as a whole. Two machines appending to the same file before the sync service has
+   caught up will produce a conflict, which the service resolves its own way (typically a conflicted copy). Per-machine
+   output files or a merge step would avoid this.
 
 ## 10. Research notes (verified 2026-12-15)
 - whisper.cpp latest release is **v1.9.6** (2026-11-23); this tag has no root `Package.swift`, and the README points
