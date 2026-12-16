@@ -12,6 +12,16 @@ prefix="$root/Vendor/build/whisper"
 
 command -v cmake >/dev/null || { echo "error: cmake is required to build whisper.cpp" >&2; exit 1; }
 
+# ggml picks its warning flags from the C++ compiler and passes them to the C compiler too, so the build
+# breaks when CMake would pair GCC for C with Clang for C++. That happens in the official Swift Docker
+# images: they ship Clang, and installing cmake adds `cc` (GCC) but no `c++`.
+if [[ -z "${CC:-}" && -z "${CXX:-}" ]] && command -v clang >/dev/null && command -v clang++ >/dev/null; then
+    is_clang() { [[ "$("$1" --version 2>/dev/null)" == *clang* ]]; }
+    if ! is_clang cc && { ! command -v c++ >/dev/null || is_clang c++; }; then
+        export CC=clang CXX=clang++
+    fi
+fi
+
 if [[ ! -f "$source_dir/CMakeLists.txt" ]]; then
     git -C "$root" submodule update --init --depth 1 Vendor/whisper.cpp
 fi
