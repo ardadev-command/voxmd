@@ -1,11 +1,18 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
+// Where Scripts/build-whisper.sh installs the static whisper.cpp libraries. Only used with `--traits Whisper`.
+let whisperPrefix = "\(Context.packageDirectory)/Vendor/build/whisper"
+let whisper: Set<String> = ["Whisper"]
+
 let package = Package(
     name: "voxmd",
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "voxmd", targets: ["voxmd"]),
+    ],
+    traits: [
+        .trait(name: "Whisper", description: "Local speech-to-text with whisper.cpp (run Scripts/build-whisper.sh first)"),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-log", from: "1.6.0"),
@@ -44,7 +51,31 @@ let package = Package(
         .testTarget(name: "VoxMDLLMTests", dependencies: ["VoxMDLLM", "VoxMDHTTP", "VoxMDCore"]),
 
         // Speech to text: whisper.cpp in-process, or a remote OpenAI-compatible server.
-        .target(name: "VoxMDWhisper", dependencies: ["VoxMDCore", "VoxMDHTTP"]),
+        .systemLibrary(name: "CWhisper"),
+        .target(
+            name: "VoxMDWhisper",
+            dependencies: [
+                "VoxMDCore", "VoxMDHTTP",
+                .target(name: "CWhisper", condition: .when(traits: whisper)),
+            ],
+            linkerSettings: [
+                .unsafeFlags(["-L\(whisperPrefix)/lib"], .when(traits: whisper)),
+                // Order matters for static linking: dependents before their dependencies.
+                .linkedLibrary("whisper", .when(traits: whisper)),
+                .linkedLibrary("ggml", .when(traits: whisper)),
+                .linkedLibrary("ggml-metal", .when(platforms: [.macOS], traits: whisper)),
+                .linkedLibrary("ggml-blas", .when(platforms: [.macOS], traits: whisper)),
+                .linkedLibrary("ggml-cpu", .when(traits: whisper)),
+                .linkedLibrary("ggml-base", .when(traits: whisper)),
+                .linkedLibrary("c++", .when(platforms: [.macOS], traits: whisper)),
+                .linkedLibrary("stdc++", .when(platforms: [.linux], traits: whisper)),
+                .linkedLibrary("m", .when(platforms: [.linux], traits: whisper)),
+                .linkedFramework("Accelerate", .when(platforms: [.macOS], traits: whisper)),
+                .linkedFramework("Foundation", .when(platforms: [.macOS], traits: whisper)),
+                .linkedFramework("Metal", .when(platforms: [.macOS], traits: whisper)),
+                .linkedFramework("MetalKit", .when(platforms: [.macOS], traits: whisper)),
+            ]
+        ),
         .testTarget(name: "VoxMDWhisperTests", dependencies: ["VoxMDWhisper", "VoxMDHTTP", "VoxMDCore"]),
 
         // TOML configuration: typed model, defaults, validation and platform paths.
