@@ -9,11 +9,15 @@ import Musl
 
 public enum StoreError: Error, Equatable, CustomStringConvertible {
     case lockFailed(path: String, errno: Int32)
+    case machineNameTaken(name: String, claimFile: String)
 
     public var description: String {
         switch self {
         case .lockFailed(let path, let code):
             "Could not lock \(path): \(String(cString: strerror(code)))"
+        case .machineNameTaken(let name, let claimFile):
+            "output.machine_name \"\(name)\" is already used by another machine. Choose a different name here, "
+                + "or delete \(claimFile) in the notes folder if that machine is gone."
         }
     }
 }

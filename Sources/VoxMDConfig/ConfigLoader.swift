@@ -89,6 +89,10 @@ public enum ConfigLoader {
         } else if Set(files).count != files.count {
             problems.append("output.todos, output.ideas and output.tech_notes must be different files")
         }
+        let name = config.output.machineName
+        if !name.isEmpty, name.count > 32 || !name.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-" || $0 == "_") }) {
+            problems.append("output.machine_name may only contain a-z, 0-9, \"-\" and \"_\", up to 32 characters")
+        }
         if config.output.keepAudioDays < 0 {
             problems.append("output.keep_audio_days must be 0 or more")
         }
@@ -146,6 +150,9 @@ public enum ConfigLoader {
         ideas_heading = \(quoted(config.output.ideasHeading))
         tech_notes_heading = \(quoted(config.output.techNotesHeading))
         keep_audio_days = \(config.output.keepAudioDays)
+        # Synced folder (iCloud, Dropbox)? Give every machine its own name, e.g. "macbook" or "desktop". Notes then
+        # go to todos.<name>.md and so on, so two machines never edit the same file. Empty: shared files.
+        machine_name = \(quoted(config.output.machineName))
 
         """
     }

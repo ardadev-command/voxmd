@@ -54,6 +54,7 @@ struct Transcribe: AsyncParsableCommand {
             throw ExitCode.failure
         }
         await runtime.shutdown()
+        if let hint = runtime.syncHint { printError(hint) }
 
         switch outcome {
         case .stored(let count):
@@ -120,6 +121,7 @@ struct Retry: AsyncParsableCommand {
         }
         let failed = summarize(report)
         if !foreign.isEmpty { describe(foreign) }
+        if let hint = runtime.syncHint { printError(hint) }
         if failed || adoptionFailed { throw ExitCode.failure }
     }
 

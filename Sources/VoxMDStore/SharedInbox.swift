@@ -66,11 +66,20 @@ public struct SharedInbox: Sendable {
         return .notFound
     }
 
+    /// Directories of other machines that have used this folder, a sign that it is synced.
+    public func otherMachines() -> [String] {
+        (try? otherMachineDirectories().map(\.lastPathComponent)) ?? []
+    }
+
     /// The inbox itself and the subdirectories of all other machines.
     private func foreignDirectories() throws -> [URL] {
+        [directory] + (FileManager.default.fileExists(atPath: directory.path) ? try otherMachineDirectories() : [])
+    }
+
+    private func otherMachineDirectories() throws -> [URL] {
         let files = FileManager.default
         guard files.fileExists(atPath: directory.path) else { return [] }
-        let others = try files.contentsOfDirectory(atPath: directory.path)
+        return try files.contentsOfDirectory(atPath: directory.path)
             .sorted()
             .filter { $0 != ownDirectory.lastPathComponent }
             .map { directory.appendingPathComponent($0, isDirectory: true) }
@@ -78,6 +87,5 @@ public struct SharedInbox: Sendable {
                 var isDirectory: ObjCBool = false
                 return files.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
             }
-        return [directory] + others
     }
 }

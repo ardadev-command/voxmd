@@ -17,22 +17,51 @@ public struct MarkdownLayout: Sendable, Equatable {
     public var todos: Target
     public var ideas: Target
     public var techNotes: Target
+    /// When set, this machine writes `todos.<name>.md` instead of `todos.md` (and likewise for the other
+    /// files). Each file then has a single writer, which is what keeps a sync service from ever having to
+    /// merge two versions of it.
+    public var machineName: String?
 
     public init(
         root: URL,
         todos: Target = Target(fileName: "todos.md", heading: "To-dos"),
         ideas: Target = Target(fileName: "project-ideas.md", heading: "Project Ideas"),
-        techNotes: Target = Target(fileName: "tech-notes.md", heading: "Tech Notes")
+        techNotes: Target = Target(fileName: "tech-notes.md", heading: "Tech Notes"),
+        machineName: String? = nil
     ) {
         self.root = root
         self.todos = todos
         self.ideas = ideas
         self.techNotes = techNotes
+        self.machineName = machineName
     }
 
     /// Hidden directory for the journal, lock file and other state.
     public var stateDirectory: URL { root.appendingPathComponent(".voxmd", isDirectory: true) }
     public var inboxDirectory: URL { stateDirectory.appendingPathComponent("inbox", isDirectory: true) }
+
+    /// `todos.md` becomes `todos.mac.md`; a name without an extension gets the machine at the end.
+    static func fileName(_ name: String, machine: String) -> String {
+        let url = URL(fileURLWithPath: name)
+        let stem = url.deletingPathExtension().lastPathComponent
+        return url.pathExtension.isEmpty ? "\(stem).\(machine)" : "\(stem).\(machine).\(url.pathExtension)"
+    }
+
+    /// The file this machine appends to.
+    func url(for target: Target) -> URL {
+        root.appendingPathComponent(machineName.map { Self.fileName(target.fileName, machine: $0) } ?? target.fileName)
+    }
+
+    /// Every file in the folder that can hold entries of this target: the shared file and those of all machines.
+    func existingFiles(for target: Target) -> [URL] {
+        let url = URL(fileURLWithPath: target.fileName)
+        let prefix = url.deletingPathExtension().lastPathComponent + "."
+        let suffix = url.pathExtension.isEmpty ? "" : "." + url.pathExtension
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.sorted()
+            .filter { $0 == target.fileName || ($0.hasPrefix(prefix) && $0.hasSuffix(suffix) && $0.count > prefix.count + suffix.count) }
+            .map { root.appendingPathComponent($0) }
+    }
 
     func target(for category: NoteCategory) -> Target {
         switch category {
@@ -48,13 +77,17 @@ public struct MarkdownLayout: Sendable, Equatable {
 /// - Existing content is never rewritten, only appended to.
 /// - Every entry carries a hidden `vx:` marker, which makes appends idempotent.
 /// - Writes are atomic (temporary file + rename) and guarded by an inter-process `flock`.
+/// - With a machine name, the files are named after the machine, so machines sharing a synced folder never
+///   write the same file. Entries are still recognised in every machine's file, and in the shared one.
 public actor MarkdownStore: NoteStore {
     private let layout: MarkdownLayout
     private let timeZone: TimeZone
+    private let machineID: String
 
-    public init(layout: MarkdownLayout, timeZone: TimeZone = .current) {
+    public init(layout: MarkdownLayout, timeZone: TimeZone = .current, machineID: String = MachineID.current()) {
         self.layout = layout
         self.timeZone = timeZone
+        self.machineID = machineID
     }
 
     public func append(_ items: [NoteItem], source: Transcript) async throws {
@@ -63,6 +96,7 @@ public actor MarkdownStore: NoteStore {
         let lockURL = layout.stateDirectory.appendingPathComponent("lock")
         try FileLock.withExclusiveLock(at: lockURL) {
             try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
+            try claimMachineName()
             let day = Self.dayString(source.createdAt, in: timeZone)
             let time = Self.timeString(source.createdAt, in: timeZone)
 
@@ -76,6 +110,23 @@ public actor MarkdownStore: NoteStore {
         }
     }
 
+    // MARK: - Machine name
+
+    /// Records that this machine owns `machine_name`, or fails if another machine does. The usual cause is a
+    /// config file copied to a second machine. Best effort: it relies on the sync service delivering the file.
+    private func claimMachineName() throws {
+        guard let name = layout.machineName else { return }
+        let relative = ".voxmd/machine-names/\(name)"
+        let url = layout.root.appendingPathComponent(relative)
+        if let owner = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           !owner.isEmpty {
+            guard owner == machineID else { throw StoreError.machineNameTaken(name: name, claimFile: relative) }
+            return
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try machineID.write(to: url, atomically: true, encoding: .utf8)
+    }
+
     // MARK: - File handling
 
     private func write(
@@ -85,9 +136,15 @@ public actor MarkdownStore: NoteStore {
         day: String,
         time: String
     ) throws {
-        let url = layout.root.appendingPathComponent(target.fileName)
+        let url = layout.url(for: target)
         var content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        let fresh = entries.filter { !content.contains("vx:\($0.id) ") }
+        let elsewhere = layout.existingFiles(for: target)
+            .filter { $0.lastPathComponent != url.lastPathComponent }
+            .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let fresh = entries.filter { entry in
+            let marker = "vx:\(entry.id) "
+            return !content.contains(marker) && !elsewhere.contains { $0.contains(marker) }
+        }
         guard !fresh.isEmpty else { return }
 
         if content.isEmpty { content = "# \(target.heading)\n" }

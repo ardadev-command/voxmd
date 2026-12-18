@@ -48,6 +48,14 @@ import Testing
         #expect(try ConfigLoader.parse(ConfigLoader.exampleTOML(for: custom)) == custom)
     }
 
+    @Test func machineNameIsOffByDefaultAndRestrictedToFileNameSafeCharacters() throws {
+        #expect(VoxMDConfig.default.output.machineName == "")
+        #expect(try ConfigLoader.parse("[output]\nmachine_name = \"mac-mini_2\"").output.machineName == "mac-mini_2")
+        for bad in ["Mac", "a b", "a/b", "../x", "ünal", String(repeating: "a", count: 33)] {
+            #expect(throws: ConfigError.self) { try ConfigLoader.parse("[output]\nmachine_name = \"\(bad)\"") }
+        }
+    }
+
     @Test func acceptsAnIntegerForTheTemperature() throws {
         #expect(try ConfigLoader.parse("[llm]\ntemperature = 1").llm.temperature == 1.0)
         #expect(try ConfigLoader.parse("[llm]\ntemperature = 0").llm.temperature == 0.0)

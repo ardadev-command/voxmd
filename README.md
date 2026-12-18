@@ -51,8 +51,16 @@ swift build --traits Whisper
    Notes are appended to `todos.md`, `project-ideas.md` and `tech-notes.md` in `~/Documents/VoxMD`. If a step fails
    (for example the LLM is not running), the recording is kept and `voxmd retry` finishes it later.
 
-   If the notes folder is synced between machines (iCloud, Dropbox), each machine only finishes its own recordings.
-   `voxmd retry` lists unfinished recordings from the others; if a machine is gone, take over with
+   If the notes folder is synced between machines (iCloud, Dropbox), give each machine its own name:
+
+   ```toml
+   [output]
+   machine_name = "macbook"   # a different one on every machine
+   ```
+
+   Notes then go to `todos.macbook.md`, `project-ideas.macbook.md` and so on, so two machines never edit the same
+   file and the sync service has nothing to conflict on. Each machine also only finishes its own recordings;
+   `voxmd retry` lists unfinished recordings from the others, and if a machine is gone, take over with
    `voxmd retry --adopt <id>`.
 
 ## Layout

@@ -144,11 +144,15 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         public var ideasHeading: String = "Project Ideas"
         public var techNotesHeading: String = "Tech Notes"
         public var keepAudioDays: Int = 7
+        /// Set a different name on every machine that shares `root` through a sync service. Notes then go to
+        /// `todos.<name>.md` and so on, so no file is written from two machines. Empty: one shared set of files.
+        public var machineName: String = ""
 
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case root, todos, ideas
+            case machineName = "machine_name"
             case techNotes = "tech_notes"
             case todosHeading = "todos_heading"
             case ideasHeading = "ideas_heading"
@@ -166,6 +170,7 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             ideasHeading = try c.value(.ideasHeading, default: ideasHeading)
             techNotesHeading = try c.value(.techNotesHeading, default: techNotesHeading)
             keepAudioDays = try c.value(.keepAudioDays, default: keepAudioDays)
+            machineName = try c.value(.machineName, default: machineName)
         }
     }
 }

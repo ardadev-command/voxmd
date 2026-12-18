@@ -304,6 +304,12 @@ A CLI that sorts spoken thoughts into Markdown files.
 - Missing headings and day sections are created; existing content is **never rewritten**, only appended to. A heading
   is only added to files the store creates itself; a pre-existing file keeps its own structure.
 - Headings and file names are configurable, so the output language is not tied to English.
+- **Synced folders:** a sync service cannot merge a file that changed on two machines, and a writer cannot prevent
+  that, so every file needs a single writer. With `output.machine_name = "macbook"` this machine writes
+  `todos.macbook.md`, `project-ideas.macbook.md` and so on, and another machine its own set. Idempotency still holds
+  across all of them: an entry is recognised by its `vx:` marker in the shared file and in every machine's file. The
+  name is claimed in `.voxmd/machine-names/<name>` with the machine ID, so the same config copied to a second machine
+  is refused instead of silently sharing a file. Left empty (the default), one shared set of files is used.
 
 ### 4.6 Daemon, CLI and UX
 Commands (`swift-argument-parser`):
@@ -361,6 +367,7 @@ todos = "todos.md"
 ideas = "project-ideas.md"
 tech_notes = "tech-notes.md"
 keep_audio_days = 7
+machine_name = ""           # set a different name on every machine that shares `root` through iCloud/Dropbox
 ```
 
 ---
@@ -450,10 +457,12 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
    made customizable in config.
 5. **Swift 6 strict concurrency:** C callbacks and the blocking `whisper_full` call need care at `Sendable`
    boundaries; the whisper.cpp context is confined to one serial queue.
-6. **Output files in a synced folder:** recordings are owned by one machine, but `todos.md` and the other output files
-   are shared and rewritten atomically as a whole. Two machines appending to the same file before the sync service has
-   caught up will produce a conflict, which the service resolves its own way (typically a conflicted copy). Per-machine
-   output files or a merge step would avoid this.
+6. **Output files in a synced folder:** with the default shared files, two machines appending before the sync service
+   has caught up produce a conflict, which the service resolves its own way (typically a conflicted copy). That is
+   why `machine_name` exists, but it is opt-in: voxmd cannot tell that a folder is synced, only hint at it when it
+   finds another machine's inbox. What remains with it set: editing another machine's file by hand (ticking a box
+   in Obsidian) while that machine appends to it, and the name check, which depends on the sync service having
+   delivered the claim file.
 
 ## 10. Research notes (verified 2026-12-15)
 - whisper.cpp latest release is **v1.9.6** (2026-11-23); this tag has no root `Package.swift`, and the README points

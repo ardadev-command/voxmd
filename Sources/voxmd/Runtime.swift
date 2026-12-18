@@ -10,6 +10,8 @@ struct Runtime {
     let pipeline: Pipeline
     let outputDirectory: URL
     let inbox: SharedInbox
+    /// One line to show when the notes folder is evidently shared with other machines but `machine_name` is not set.
+    let syncHint: String?
 
     private let journal: FileJournal
     /// Where entries were kept before the inbox was split per machine. Only pruned, never processed from.
@@ -22,7 +24,8 @@ struct Runtime {
             root: ConfigPaths.expand(config.output.root),
             todos: .init(fileName: config.output.todos, heading: config.output.todosHeading),
             ideas: .init(fileName: config.output.ideas, heading: config.output.ideasHeading),
-            techNotes: .init(fileName: config.output.techNotes, heading: config.output.techNotesHeading)
+            techNotes: .init(fileName: config.output.techNotes, heading: config.output.techNotesHeading),
+            machineName: config.output.machineName.isEmpty ? nil : config.output.machineName
         )
 
         let transcriber: any Transcriber
@@ -55,6 +58,10 @@ struct Runtime {
         let inbox = SharedInbox(directory: layout.inboxDirectory, machine: MachineID.current())
         let journal = FileJournal(directory: inbox.ownDirectory)
         self.inbox = inbox
+        self.syncHint = config.output.machineName.isEmpty && !inbox.otherMachines().isEmpty
+            ? "Note: other machines use this notes folder. Set output.machine_name in the config (a different one on each machine) "
+                + "so that they do not edit the same files and trigger sync conflicts."
+            : nil
         self.journal = journal
         self.unownedJournal = FileJournal(directory: layout.inboxDirectory)
         self.outputDirectory = layout.root
