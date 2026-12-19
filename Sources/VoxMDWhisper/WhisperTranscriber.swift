@@ -12,10 +12,28 @@ public final class WhisperTranscriber: Transcriber {
         public var modelPath: String
         /// Path to a ggml Silero VAD model. Voice activity detection is off when `nil`.
         public var vadModelPath: String?
+        public var vad: VAD
 
-        public init(modelPath: String, vadModelPath: String? = nil) {
+        public init(modelPath: String, vadModelPath: String? = nil, vad: VAD = VAD()) {
             self.modelPath = modelPath
             self.vadModelPath = vadModelPath
+            self.vad = vad
+        }
+    }
+
+    /// How the voice activity detector cuts speech from silence. The defaults are whisper.cpp's own.
+    public struct VAD: Sendable, Equatable {
+        /// Speech probability above which audio counts as speech.
+        public var threshold: Float
+        public var minSpeechMs: Int
+        public var minSilenceMs: Int
+        public var speechPadMs: Int
+
+        public init(threshold: Float = 0.5, minSpeechMs: Int = 250, minSilenceMs: Int = 100, speechPadMs: Int = 30) {
+            self.threshold = threshold
+            self.minSpeechMs = minSpeechMs
+            self.minSilenceMs = minSilenceMs
+            self.speechPadMs = speechPadMs
         }
     }
 
@@ -118,6 +136,10 @@ private final class WhisperWorker: @unchecked Sendable {
                     if !vadModel.isEmpty {
                         params.vad = true
                         params.vad_model_path = vadPointer
+                        params.vad_params.threshold = settings.vad.threshold
+                        params.vad_params.min_speech_duration_ms = Int32(settings.vad.minSpeechMs)
+                        params.vad_params.min_silence_duration_ms = Int32(settings.vad.minSilenceMs)
+                        params.vad_params.speech_pad_ms = Int32(settings.vad.speechPadMs)
                     }
                     return audio.samples.withUnsafeBufferPointer { samples in
                         whisper_full(context, params, samples.baseAddress, Int32(samples.count))

@@ -43,6 +43,40 @@ import Testing
         #expect(quiet.feedback.notifications == true)
     }
 
+    @Test func vadAndSilenceSettingsHaveSensibleDefaultsAndCanBeTuned() throws {
+        let defaults = VoxMDConfig.default
+        #expect(defaults.whisper.vadThreshold == 0.5)
+        #expect(defaults.whisper.vadMinSilenceMs == 100)
+        #expect(defaults.audio.silenceThresholdDB == -60)
+
+        let tuned = try ConfigLoader.parse("""
+        [audio]
+        silence_threshold_db = -50
+
+        [whisper]
+        vad_threshold = 1
+        vad_min_speech_ms = 400
+        vad_min_silence_ms = 700
+        vad_speech_pad_ms = 120
+        """)
+        #expect(tuned.audio.silenceThresholdDB == -50)
+        #expect(tuned.whisper.vadThreshold == 1)          // an integer is accepted for a float setting
+        #expect(tuned.whisper.vadMinSpeechMs == 400)
+        #expect(tuned.whisper.vadMinSilenceMs == 700)
+        #expect(tuned.whisper.vadSpeechPadMs == 120)
+    }
+
+    @Test func rejectsOutOfRangeVadAndSilenceSettings() {
+        for text in [
+            "[audio]\nsilence_threshold_db = 3",
+            "[audio]\nsilence_threshold_db = -200",
+            "[whisper]\nvad_threshold = 1.5",
+            "[whisper]\nvad_min_silence_ms = -1",
+        ] {
+            #expect(throws: ConfigError.self) { try ConfigLoader.parse(text) }
+        }
+    }
+
     @Test func exampleFileMatchesTheDefaults() throws {
         #expect(try ConfigLoader.parse(ConfigLoader.exampleTOML()) == .default)
     }

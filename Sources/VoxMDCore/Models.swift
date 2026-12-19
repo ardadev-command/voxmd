@@ -17,6 +17,12 @@ public struct AudioClip: Sendable, Equatable {
     }
 
     public var isEmpty: Bool { samples.isEmpty }
+
+    /// The largest absolute sample value; 0 for digital silence.
+    public var peak: Float { samples.reduce(0) { max($0, abs($1)) } }
+
+    /// `peak` in decibels relative to full scale (0 dB); `-.infinity` for digital silence.
+    public var peakDB: Double { peak > 0 ? 20 * log10(Double(peak)) : -.infinity }
 }
 
 /// Optional hints that steer speech recognition.

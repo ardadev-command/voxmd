@@ -2,6 +2,19 @@ import Foundation
 import Testing
 @testable import VoxMDCore
 
+@Suite struct AudioLevelTests {
+    @Test func peakIsTheLargestMagnitude() {
+        let clip = AudioClip(samples: [0.1, -0.5, 0.25])
+        #expect(clip.peak == 0.5)
+        #expect(abs(clip.peakDB - -6.02) < 0.01)
+    }
+
+    @Test func silenceHasNoLevel() {
+        #expect(AudioClip(samples: [0, 0]).peakDB == -.infinity)
+        #expect(AudioClip(samples: []).peakDB == -.infinity)
+    }
+}
+
 @Suite struct WAVTests {
     @Test func roundTripsSamplesWithinQuantisationError() throws {
         let samples: [Float] = [0, 0.5, -0.5, 1, -1, 0.123]

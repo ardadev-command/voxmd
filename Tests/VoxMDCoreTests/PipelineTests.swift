@@ -15,7 +15,8 @@ import Testing
             transcriber: ScriptedTranscriber = ScriptedTranscriber(text: "buy milk and refactor the parser"),
             organizer: ScriptedOrganizer = ScriptedOrganizer(items: [.sample(.todo, "Buy milk"), .sample(.techNote, "Parser")]),
             store: RecordingStore = RecordingStore(),
-            hints: TranscriptionHints = TranscriptionHints()
+            hints: TranscriptionHints = TranscriptionHints(),
+            silenceThresholdDB: Double? = nil
         ) {
             let ids = IDSequence()
             let clock = self.clock
@@ -25,7 +26,7 @@ import Testing
             self.journal = InMemoryJournal()
             self.pipeline = Pipeline(
                 transcriber: transcriber, organizer: organizer, store: store, journal: journal,
-                hints: hints, now: { clock.date }, makeID: { ids.next() }
+                hints: hints, silenceThresholdDB: silenceThresholdDB, now: { clock.date }, makeID: { ids.next() }
             )
         }
     }
@@ -44,6 +45,31 @@ import Testing
         #expect(entry.stage == .done)
         #expect(entry.transcript?.text == "buy milk and refactor the parser")
         #expect(entry.attempts == 0)
+    }
+
+    @Test func aSilentRecordingIsJournaledButNeverTranscribed() async throws {
+        let rig = Rig(silenceThresholdDB: -60)
+        let outcome = try await rig.pipeline.process(.silence())
+
+        #expect(outcome == .nothingToStore)
+        #expect(await rig.transcriber.calls == 0)
+        #expect(await rig.organizer.calls == 0)
+        let entry = try #require(await rig.journal.entry("ID1"))
+        #expect(entry.stage == .done)
+        #expect(entry.transcript?.text == "")
+    }
+
+    @Test func quietSpeechAboveTheThresholdIsStillTranscribed() async throws {
+        let rig = Rig(silenceThresholdDB: -60)
+        let whisper = AudioClip(samples: [0, 0.01, -0.02, 0])  // peak -34 dB
+        #expect(try await rig.pipeline.process(whisper) == .stored(count: 2))
+        #expect(await rig.transcriber.calls == 1)
+    }
+
+    @Test func withoutAThresholdEvenSilenceIsTranscribed() async throws {
+        let rig = Rig()
+        _ = try await rig.pipeline.process(.silence())
+        #expect(await rig.transcriber.calls == 1)
     }
 
     @Test func passesHintsToTheTranscriber() async throws {

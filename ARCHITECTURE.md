@@ -260,7 +260,14 @@ serial worker, so a new recording can start while earlier ones are still being p
   more reliable than auto-detection on short clips. `initial_prompt` accepts a vocabulary hint (project names,
   jargon) to improve recognition of technical terms.
 - **VAD:** whisper.cpp's Silero VAD support trims silences in rambling speech — and the text Whisper tends to
-  hallucinate over silence. It needs a separate model and is enabled by setting `whisper.vad_model_path`.
+  hallucinate over silence. It needs a separate model and is enabled by setting `whisper.vad_model_path`; `voxmd doctor`
+  warns when `vad` is on without a model. `vad_threshold`, `vad_min_speech_ms`, `vad_min_silence_ms` and
+  `vad_speech_pad_ms` pass whisper.cpp's own parameters through, with its defaults; they have not been tuned against
+  real speech yet.
+- **Silence gate:** a recording whose loudest sample is below `audio.silence_threshold_db` (default -60 dBFS) is
+  journaled like any other but not transcribed, and ends as an empty entry. The VAD model is only one way to avoid
+  invented text, and it does not apply to the remote backend or to a blocked microphone, which delivers digital
+  silence. The check sits in `Pipeline`, after the journal write, so the audio is still kept for `keep_audio_days`.
 - **Fallback implementation:** `RemoteTranscriber` implements the same protocol over
   `POST /v1/audio/transcriptions` (whisper-server / faster-whisper-server / any OpenAI-compatible server). If the C
   integration is delayed, the MVP can run on this.
@@ -384,6 +391,7 @@ max_record_seconds = 120
 
 [audio]
 device = "default"
+silence_threshold_db = -60  # quieter recordings are not transcribed; -120 only catches digital silence
 
 [whisper]
 backend = "local"           # "local" | "remote"
@@ -391,6 +399,10 @@ model_path = "~/.local/share/voxmd/models/ggml-large-v3-turbo-q5_0.bin"
 language = "auto"           # or an explicit code: "en", "tr", ...
 vad = true
 vad_model_path = ""         # ggml Silero VAD model; VAD is off while empty
+vad_threshold = 0.5         # speech probability needed, 0...1
+vad_min_speech_ms = 250
+vad_min_silence_ms = 100
+vad_speech_pad_ms = 30
 initial_prompt = "Swift, SwiftPM, Kubernetes, Whisper, Markdown"
 remote_base_url = "http://localhost:8080/v1"   # used when backend = "remote"
 remote_model = "whisper-1"

@@ -33,6 +33,7 @@ public actor Pipeline {
     private let store: any NoteStore
     private let journal: any Journal
     private let hints: TranscriptionHints
+    private let silenceThresholdDB: Double?
     private let logger: Logger
     private let now: @Sendable () -> Date
     private let makeID: @Sendable () -> String
@@ -43,6 +44,7 @@ public actor Pipeline {
         store: any NoteStore,
         journal: any Journal,
         hints: TranscriptionHints = TranscriptionHints(),
+        silenceThresholdDB: Double? = nil,
         logger: Logger = Logger(label: "voxmd.pipeline"),
         now: @escaping @Sendable () -> Date = { Date() },
         makeID: @escaping @Sendable () -> String = { ULID.generate() }
@@ -52,6 +54,7 @@ public actor Pipeline {
         self.store = store
         self.journal = journal
         self.hints = hints
+        self.silenceThresholdDB = silenceThresholdDB
         self.logger = logger
         self.now = now
         self.makeID = makeID
@@ -115,7 +118,13 @@ public actor Pipeline {
             let raw: RawTranscription
             do {
                 let clip = try await journal.audio(for: entry)
-                raw = try await transcriber.transcribe(clip, hints: hints)
+                if let threshold = silenceThresholdDB, clip.peakDB < threshold {
+                    // The audio is already in the journal; speech models only invent text over silence.
+                    logger.info("Recording is silent", metadata: ["entry": "\(entry.id)", "peak_db": "\(clip.peakDB)"])
+                    raw = RawTranscription(text: "")
+                } else {
+                    raw = try await transcriber.transcribe(clip, hints: hints)
+                }
             } catch {
                 return try await deferStage(&entry, after: error)
             }

@@ -35,7 +35,13 @@ struct Runtime {
             let vadPath = config.whisper.vadModelPath
             let local = WhisperTranscriber(settings: .init(
                 modelPath: ConfigPaths.expand(config.whisper.modelPath).path,
-                vadModelPath: config.whisper.vad && !vadPath.isEmpty ? ConfigPaths.expand(vadPath).path : nil
+                vadModelPath: config.whisper.vad && !vadPath.isEmpty ? ConfigPaths.expand(vadPath).path : nil,
+                vad: .init(
+                    threshold: Float(config.whisper.vadThreshold),
+                    minSpeechMs: config.whisper.vadMinSpeechMs,
+                    minSilenceMs: config.whisper.vadMinSilenceMs,
+                    speechPadMs: config.whisper.vadSpeechPadMs
+                )
             ))
             whisper = local
             transcriber = local
@@ -76,7 +82,8 @@ struct Runtime {
             hints: TranscriptionHints(
                 language: config.whisper.language == "auto" ? nil : config.whisper.language,
                 initialPrompt: config.whisper.initialPrompt.isEmpty ? nil : config.whisper.initialPrompt
-            )
+            ),
+            silenceThresholdDB: config.audio.silenceThresholdDB
         )
     }
 

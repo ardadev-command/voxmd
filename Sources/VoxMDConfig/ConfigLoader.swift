@@ -60,6 +60,15 @@ public enum ConfigLoader {
         } else if config.hotkey.minHoldMs >= config.hotkey.maxRecordSeconds * 1000 {
             problems.append("hotkey.min_hold_ms must be shorter than hotkey.max_record_seconds")
         }
+        if !(-120.0...0.0).contains(config.audio.silenceThresholdDB) {
+            problems.append("audio.silence_threshold_db must be between -120 and 0")
+        }
+        if !(0.0...1.0).contains(config.whisper.vadThreshold) {
+            problems.append("whisper.vad_threshold must be between 0 and 1")
+        }
+        if config.whisper.vadMinSpeechMs < 0 || config.whisper.vadMinSilenceMs < 0 || config.whisper.vadSpeechPadMs < 0 {
+            problems.append("whisper.vad_min_speech_ms, vad_min_silence_ms and vad_speech_pad_ms must be 0 or more")
+        }
         if config.whisper.language.trimmingCharacters(in: .whitespaces).isEmpty {
             problems.append("whisper.language must be \"auto\" or a language code such as \"en\"")
         }
@@ -125,6 +134,9 @@ public enum ConfigLoader {
 
         [audio]
         device = \(quoted(config.audio.device))
+        # Recordings whose loudest sample is quieter than this (dB, full scale = 0) are not transcribed, because
+        # speech models make up text over silence. -120 only catches digital silence, e.g. a blocked microphone.
+        silence_threshold_db = \(config.audio.silenceThresholdDB)
 
         [whisper]
         backend = \(quoted(config.whisper.backend.rawValue))                 # "local" | "remote"
@@ -132,6 +144,10 @@ public enum ConfigLoader {
         language = \(quoted(config.whisper.language))                 # "auto" or a code such as "en", "tr"
         vad = \(config.whisper.vad)                          # trim silence; needs vad_model_path
         vad_model_path = \(quoted(config.whisper.vadModelPath))             # ggml Silero VAD model
+        vad_threshold = \(config.whisper.vadThreshold)                   # speech probability needed, 0...1; higher cuts more noise
+        vad_min_speech_ms = \(config.whisper.vadMinSpeechMs)              # shorter sounds are not speech
+        vad_min_silence_ms = \(config.whisper.vadMinSilenceMs)             # a pause must last this long to end a segment
+        vad_speech_pad_ms = \(config.whisper.vadSpeechPadMs)               # audio kept around each segment
         initial_prompt = \(quoted(config.whisper.initialPrompt))             # vocabulary hint, e.g. "Swift, Kubernetes"
         # Used when backend = "remote". The recording is uploaded to this server.
         remote_base_url = \(quoted(config.whisper.remoteBaseURL))

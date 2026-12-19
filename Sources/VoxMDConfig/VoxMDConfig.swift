@@ -53,14 +53,22 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
 
     public struct Audio: Codable, Sendable, Equatable {
         public var device: String = "default"
+        /// A recording whose loudest sample is quieter than this (in dB relative to full scale) is filed as
+        /// empty without being transcribed: speech models invent text over silence. `-120` only catches
+        /// digital silence, such as a microphone that macOS has blocked.
+        public var silenceThresholdDB: Double = -60
 
         public init() {}
 
-        enum CodingKeys: String, CodingKey { case device }
+        enum CodingKeys: String, CodingKey {
+            case device
+            case silenceThresholdDB = "silence_threshold_db"
+        }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             device = try c.value(.device, default: device)
+            silenceThresholdDB = try c.flexibleDouble(.silenceThresholdDB, default: silenceThresholdDB)
         }
     }
 
@@ -77,6 +85,15 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         public var vad: Bool = true
         /// ggml Silero VAD model. VAD stays off while this is empty.
         public var vadModelPath: String = ""
+        /// Speech probability above which a stretch of audio counts as speech (0...1). Higher cuts more noise
+        /// but may clip quiet speech.
+        public var vadThreshold: Double = 0.5
+        /// Sounds shorter than this are not speech (clicks, breaths).
+        public var vadMinSpeechMs: Int = 250
+        /// A pause has to last this long before speech is considered over; shorter ones stay inside the segment.
+        public var vadMinSilenceMs: Int = 100
+        /// Audio kept before and after each speech segment, so word edges are not cut.
+        public var vadSpeechPadMs: Int = 30
         /// Vocabulary hint (project names, jargon).
         public var initialPrompt: String = ""
         /// Settings for `backend = "remote"`.
@@ -91,6 +108,10 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             case modelPath = "model_path"
             case language, vad
             case vadModelPath = "vad_model_path"
+            case vadThreshold = "vad_threshold"
+            case vadMinSpeechMs = "vad_min_speech_ms"
+            case vadMinSilenceMs = "vad_min_silence_ms"
+            case vadSpeechPadMs = "vad_speech_pad_ms"
             case initialPrompt = "initial_prompt"
             case remoteBaseURL = "remote_base_url"
             case remoteModel = "remote_model"
@@ -104,6 +125,10 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             language = try c.value(.language, default: language)
             vad = try c.value(.vad, default: vad)
             vadModelPath = try c.value(.vadModelPath, default: vadModelPath)
+            vadThreshold = try c.flexibleDouble(.vadThreshold, default: vadThreshold)
+            vadMinSpeechMs = try c.value(.vadMinSpeechMs, default: vadMinSpeechMs)
+            vadMinSilenceMs = try c.value(.vadMinSilenceMs, default: vadMinSilenceMs)
+            vadSpeechPadMs = try c.value(.vadSpeechPadMs, default: vadSpeechPadMs)
             initialPrompt = try c.value(.initialPrompt, default: initialPrompt)
             remoteBaseURL = try c.value(.remoteBaseURL, default: remoteBaseURL)
             remoteModel = try c.value(.remoteModel, default: remoteModel)

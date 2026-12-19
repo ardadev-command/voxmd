@@ -118,6 +118,16 @@ struct Doctor: AsyncParsableCommand {
             } else {
                 report(.failure, "whisper model: \(model) does not exist")
             }
+            if config.whisper.vad {
+                let vadModel = config.whisper.vadModelPath
+                if vadModel.isEmpty {
+                    report(.warning, "whisper VAD: whisper.vad is on but whisper.vad_model_path is empty, so silence is not trimmed.")
+                } else if FileManager.default.fileExists(atPath: ConfigPaths.expand(vadModel).path) {
+                    report(.ok, "whisper VAD model: \(ConfigPaths.expand(vadModel).path)")
+                } else {
+                    report(.failure, "whisper VAD model: \(ConfigPaths.expand(vadModel).path) does not exist")
+                }
+            }
         case .remote:
             let (level, message) = await checkReachable(config.whisper.remoteBaseURL, name: "whisper server")
             report(level, message)
