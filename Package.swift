@@ -101,8 +101,15 @@ let package = Package(
         .target(name: "VoxMDAudio", dependencies: ["VoxMDCore", "CMiniaudio"]),
         .testTarget(name: "VoxMDAudioTests", dependencies: ["VoxMDAudio", "VoxMDCore"]),
 
-        // Global hotkey, permission checks and user feedback. macOS only for now; the rest is pure Swift.
-        .target(name: "VoxMDPlatform", dependencies: ["VoxMDCore"]),
+        // evdev ioctls for the Linux hotkey. The C code is empty on other platforms.
+        .target(name: "CInputShim"),
+
+        // Global hotkey, control socket, permission checks and user feedback. The macOS and Linux halves sit
+        // behind `#if os(...)`; the rest is pure Swift.
+        .target(
+            name: "VoxMDPlatform",
+            dependencies: ["VoxMDCore", .target(name: "CInputShim", condition: .when(platforms: [.linux]))]
+        ),
         .testTarget(name: "VoxMDPlatformTests", dependencies: ["VoxMDPlatform", "VoxMDCore"]),
 
         // Command-line entry point.

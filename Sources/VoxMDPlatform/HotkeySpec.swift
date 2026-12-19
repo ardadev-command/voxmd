@@ -5,12 +5,17 @@ public enum HotkeyError: Error, Equatable, CustomStringConvertible {
     case unsupportedOnThisPlatform(String)
     case permissionDenied
     case tapCreationFailed
+    /// Linux: the keyboards in the input directory exist but this user may not read them.
+    case noInputAccess(directory: String)
+    /// Linux: no readable device offers the key.
+    case noKeyboard(key: String, directory: String)
 
     public var description: String {
         switch self {
         case .unknownKey(let name):
             "unknown hotkey \"\(name)\". Use a modifier such as right_option, left_control, right_command or fn, "
-                + "a function key f1 to f20, or keycode:<number>."
+                + "a function key (f1 to f20 on macOS, f1 to f24 on Linux), or keycode:<number>. "
+                + "On Linux evdev names such as KEY_RIGHTALT work too."
         case .unsupportedOnThisPlatform(let name):
             "the hotkey \"\(name)\" is not supported on this platform yet"
         case .permissionDenied:
@@ -19,6 +24,12 @@ public enum HotkeyError: Error, Equatable, CustomStringConvertible {
                 + "itself (`voxmd service status` shows where it is). Then start voxmd again."
         case .tapCreationFailed:
             "the keyboard event tap could not be created"
+        case .noInputAccess(let directory):
+            "voxmd may not read the keyboards in \(directory). Add your user to the `input` group "
+                + "(`sudo usermod -aG input $USER`) and log in again. Without that, bind `voxmd record toggle` to a "
+                + "shortcut of your desktop instead."
+        case .noKeyboard(let key, let directory):
+            "no keyboard in \(directory) has the key \(key). Is the keyboard plugged in, and is the key name right?"
         }
     }
 }
