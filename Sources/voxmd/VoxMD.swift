@@ -9,7 +9,7 @@ struct VoxMD: AsyncParsableCommand {
         commandName: "voxmd",
         abstract: "Hold a key, talk, and get tidy Markdown notes.",
         version: "0.1.0",
-        subcommands: [Run.self, Doctor.self, Service.self, Transcribe.self, Retry.self, AdoptNotes.self, ConfigCommand.self]
+        subcommands: [Run.self, Record.self, Doctor.self, Service.self, Transcribe.self, Retry.self, AdoptNotes.self, ConfigCommand.self]
     )
 
     static func main() async {

@@ -41,9 +41,10 @@ struct Doctor: AsyncParsableCommand {
             throw ExitCode.failure
         }
 
+        var hotkey: ConfiguredHotkey?
         do {
-            let spec = try parseHotkey(config)
-            report(.ok, "hotkey: \(spec.name)")
+            hotkey = try parseHotkey(config)
+            report(.ok, "hotkey: \(hotkey!.name)")
         } catch {
             report(.failure, "\(error)")
         }
@@ -59,7 +60,43 @@ struct Doctor: AsyncParsableCommand {
         case .notDetermined: report(.warning, "Microphone: not asked yet; macOS asks on the first recording (or when `voxmd run` starts).")
         case .denied: report(.failure, "Microphone: denied. \(Self.microphoneAdvice)")
         }
+        #elseif os(Linux)
+        if let hotkey {
+            let scan = EvdevDevices.scan(key: hotkey.key)
+            if scan.directoryMissing {
+                report(.failure, "input: \(EvdevDevices.defaultDirectory) does not exist, so the hotkey cannot work here. `voxmd record toggle` still does.")
+            } else if let keyboard = scan.keyboards.first {
+                let names = scan.keyboards.map(\.name).joined(separator: ", ")
+                report(.ok, "input: \(scan.keyboards.count) device(s) offer \(hotkey.name): \(names)")
+                _ = keyboard
+            } else if !scan.unreadable.isEmpty {
+                report(.failure, "input: \(HotkeyError.noInputAccess(directory: EvdevDevices.defaultDirectory))")
+            } else {
+                report(.failure, "input: \(HotkeyError.noKeyboard(key: hotkey.name, directory: EvdevDevices.defaultDirectory))")
+            }
+        }
+        let helpers = LinuxNotifier.availability()
+        if config.feedback.notifications, !helpers.notifications {
+            report(.warning, "feedback: notify-send is not installed (package libnotify-bin or libnotify), so there are no notifications.")
+        }
+        if config.feedback.sounds, !helpers.sounds {
+            report(.warning, "feedback: canberra-gtk-play is not installed (package libcanberra-gtk3-module or libcanberra), so there are no sounds.")
+        }
+        if SystemControl.isAvailable() {
+            let unit = FileManager.default.fileExists(atPath: SystemdUnit.unitURL().path)
+            report(.ok, "service: systemd user manager found; unit \(unit ? "installed" : "not installed (voxmd service install)")")
+        } else {
+            report(.warning, "service: no systemd user manager here, so `voxmd service install` is unavailable.")
+        }
         #endif
+
+        let socketPath = controlSocketPath(config)
+        switch try? ControlSocket.send(.status, to: socketPath, timeout: 5) {
+        case let reply? where reply.ok:
+            report(.ok, "daemon: running (\(reply.message)), control socket \(socketPath)")
+        default:
+            report(.warning, "daemon: not running (nothing listens on \(socketPath)); start it with `voxmd run` or `voxmd service install`")
+        }
 
         let devices = MiniaudioRecorder.inputDeviceNames()
         if devices.isEmpty {
@@ -89,7 +126,12 @@ struct Doctor: AsyncParsableCommand {
         let (llmLevel, llmMessage) = await checkReachable(config.llm.baseURL, name: "LLM server")
         report(llmLevel, llmMessage)
         if ProcessInfo.processInfo.environment[config.llm.apiKeyEnv] == nil {
-            report(.warning, "\(config.llm.apiKeyEnv) is not set in this shell. Fine for a local server; hosted ones need it, and a launchd job needs `launchctl setenv \(config.llm.apiKeyEnv) <key>`.")
+            #if os(macOS)
+            let serviceAdvice = "a launchd job needs `launchctl setenv \(config.llm.apiKeyEnv) <key>`"
+            #else
+            let serviceAdvice = "a systemd service reads it from \(ConfigPaths.configFile().deletingLastPathComponent().appendingPathComponent("environment").path)"
+            #endif
+            report(.warning, "\(config.llm.apiKeyEnv) is not set in this shell. Fine for a local server; hosted ones need it, and \(serviceAdvice).")
         }
 
         let root = ConfigPaths.expand(config.output.root)

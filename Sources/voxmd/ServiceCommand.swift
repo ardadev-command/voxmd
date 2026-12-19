@@ -5,16 +5,17 @@ import VoxMDPlatform
 
 struct Service: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Start voxmd automatically at login (macOS LaunchAgent).",
+        abstract: "Start voxmd automatically at login (macOS LaunchAgent, Linux systemd user service).",
         subcommands: [Install.self, Uninstall.self, Status.self]
     )
 
     struct Install: ParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Install and start the LaunchAgent.",
+            abstract: "Install and start the login service.",
             discussion: """
-                The agent runs this very binary, so reinstall after moving or rebuilding it. macOS asks for \
-                Input Monitoring and Microphone permission for the program itself, not for Terminal.
+                The service runs this very binary, so reinstall after moving or rebuilding it. macOS asks for \
+                Input Monitoring and Microphone permission for the program itself, not for Terminal. On Linux \
+                your user needs to be in the `input` group for the hotkey.
                 """
         )
         @OptionGroup var options: ConfigOptions
@@ -51,10 +52,51 @@ struct Service: ParsableCommand {
             if ProcessInfo.processInfo.environment[config.llm.apiKeyEnv] != nil {
                 print("Note: a launchd job does not see this shell's \(config.llm.apiKeyEnv). Run: launchctl setenv \(config.llm.apiKeyEnv) <your key>")
             }
+            #elseif os(Linux)
+            let config = try options.load()
+            _ = try parseHotkey(config)
+
+            var arguments = ["run"]
+            if options.config != nil { arguments += ["--config", options.url.path] }
+            let environmentFile = Self.environmentFile()
+            let unit = SystemdUnit(executable: try Self.executablePath(), arguments: arguments, environmentFile: environmentFile)
+
+            guard SystemControl.isAvailable() else {
+                throw ValidationError("systemd does not answer for this user (`systemctl --user` failed). Run voxmd under your own supervisor, or log in with a full session.")
+            }
+            let unitURL = SystemdUnit.unitURL()
+            try FileManager.default.createDirectory(at: unitURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try unit.contents().write(to: unitURL, atomically: true, encoding: .utf8)
+            do {
+                try SystemControl.enableAndRestart()
+            } catch {
+                throw ValidationError("Wrote \(unitURL.path) but could not start it: \(error)")
+            }
+            print("Installed \(unitURL.path) and started it.")
+            print("Log: journalctl --user -u \(SystemdUnit.defaultName) -f")
+            print("Program: \(unit.executable)")
+            if ProcessInfo.processInfo.environment[config.llm.apiKeyEnv] != nil {
+                print("Note: the service does not see this shell's \(config.llm.apiKeyEnv). Put \(config.llm.apiKeyEnv)=<your key> in \(environmentFile) (mode 600) and run: systemctl --user restart \(SystemdUnit.defaultName)")
+            }
             #else
-            throw ValidationError("Services are only supported on macOS so far.")
+            throw ValidationError("Services are only supported on macOS and Linux.")
             #endif
         }
+
+        #if os(Linux)
+        /// Optional `KEY=value` file next to the config, read by the unit for secrets.
+        private static func environmentFile() -> String {
+            ConfigPaths.configFile().deletingLastPathComponent().appendingPathComponent("environment").path
+        }
+
+        private static func executablePath() throws -> String {
+            let resolved = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().path
+            guard FileManager.default.isExecutableFile(atPath: resolved) else {
+                throw ValidationError("Could not find this program's own path. Run it with its full path.")
+            }
+            return resolved
+        }
+        #endif
 
         #if os(macOS)
         private static func executablePath() throws -> String {
@@ -71,7 +113,7 @@ struct Service: ParsableCommand {
     }
 
     struct Uninstall: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Stop the LaunchAgent and remove it.")
+        static let configuration = CommandConfiguration(abstract: "Stop the login service and remove it.")
 
         func run() throws {
             #if os(macOS)
@@ -86,14 +128,27 @@ struct Service: ParsableCommand {
             } else {
                 print("Nothing to uninstall.")
             }
+            #elseif os(Linux)
+            let unitURL = SystemdUnit.unitURL()
+            guard FileManager.default.fileExists(atPath: unitURL.path) else {
+                print("Nothing to uninstall.")
+                return
+            }
+            do {
+                try SystemControl.disableNow()
+            } catch {
+                printError("warning: \(error)")  // not running or no user manager: still remove the file
+            }
+            try FileManager.default.removeItem(at: unitURL)
+            print("Removed \(unitURL.path)")
             #else
-            throw ValidationError("Services are only supported on macOS so far.")
+            throw ValidationError("Services are only supported on macOS and Linux.")
             #endif
         }
     }
 
     struct Status: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Show whether the LaunchAgent is installed and running.")
+        static let configuration = CommandConfiguration(abstract: "Show whether the login service is installed and running.")
 
         func run() throws {
             #if os(macOS)
@@ -104,8 +159,18 @@ struct Service: ParsableCommand {
             print("Loaded in launchd: \(running ? "yes" : "no")")
             print("Log: \(LaunchAgent.defaultLogFile())")
             if installed != running { throw ExitCode.failure }
+            #elseif os(Linux)
+            let unitURL = SystemdUnit.unitURL()
+            let installed = FileManager.default.fileExists(atPath: unitURL.path)
+            let enabled = SystemControl.isEnabled()
+            let active = SystemControl.isActive()
+            print("Installed: \(installed ? "yes" : "no") (\(unitURL.path))")
+            print("Enabled at login: \(enabled ? "yes" : "no")")
+            print("Running: \(active ? "yes" : "no")")
+            print("Log: journalctl --user -u \(SystemdUnit.defaultName)")
+            if installed != active { throw ExitCode.failure }
             #else
-            throw ValidationError("Services are only supported on macOS so far.")
+            throw ValidationError("Services are only supported on macOS and Linux.")
             #endif
         }
     }

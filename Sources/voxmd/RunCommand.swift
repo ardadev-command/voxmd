@@ -18,27 +18,40 @@ struct Run: AsyncParsableCommand {
     @OptionGroup var options: ConfigOptions
 
     func run() async throws {
-        #if os(macOS)
         let config = try options.load()
         if config.whisper.backend == .local, !WhisperTranscriber.isAvailable {
             throw ValidationError(TranscriptionError.localBackendUnavailable.description)
         }
-        let spec = try parseHotkey(config)
+        let hotkey = try parseHotkey(config)
 
+        #if os(macOS)
         await Permissions.request()
-        let monitor: MacHotkeyMonitor
-        do {
-            monitor = try MacHotkeyMonitor(spec: spec)
-        } catch {
-            throw ValidationError("\(error)")
-        }
         if Permissions.microphone() == .denied {
             printError("warning: microphone access is denied, so recordings will be silent or fail. \(Doctor.microphoneAdvice)")
+        }
+        #endif
+
+        // On macOS the hotkey is the whole point, so a missing permission ends the run (launchd tries again).
+        // On Linux the daemon is still useful without it: `voxmd record` drives it over the control socket.
+        let monitor: (any HotkeyMonitor)?
+        do {
+            monitor = try hotkey.makeMonitor()
+        } catch {
+            #if os(macOS)
+            throw ValidationError("\(error)")
+            #else
+            printError("warning: the hotkey is off: \(error)")
+            monitor = nil
+            #endif
         }
 
         let runtime = Runtime(config: config)
         if let hint = runtime.syncHint { printError(hint) }
-        let notifier = MacNotifier(sounds: config.feedback.sounds, notifications: config.feedback.notifications)
+        #if os(macOS)
+        let notifier: any Notifier = MacNotifier(sounds: config.feedback.sounds, notifications: config.feedback.notifications)
+        #else
+        let notifier: any Notifier = LinuxNotifier(sounds: config.feedback.sounds, notifications: config.feedback.notifications)
+        #endif
         let coordinator = Coordinator(
             recorder: MiniaudioRecorder(deviceName: config.audio.device, maximumSeconds: config.hotkey.maxRecordSeconds + 5),
             pipeline: runtime.pipeline,
@@ -49,13 +62,23 @@ struct Run: AsyncParsableCommand {
             )
         )
 
+        let socketPath = controlSocketPath(config)
+        let server: ControlServer
+        do {
+            server = try ControlServer(path: socketPath) { await Self.answer($0, coordinator: coordinator) }
+        } catch {
+            throw ValidationError("control socket: \(error)")
+        }
+        server.start()
+
         // SIGINT and SIGTERM finish the recording in progress and the queue, then exit cleanly. A clean exit
-        // is what tells launchd not to restart the daemon.
+        // is what tells launchd and systemd not to restart the daemon.
         let signalSources = [SIGINT, SIGTERM].map { signalNumber -> DispatchSourceSignal in
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
             source.setEventHandler {
                 Task {
+                    server.stop()
                     await coordinator.shutdown()
                     await runtime.shutdown()
                     Foundation.exit(0)
@@ -64,14 +87,39 @@ struct Run: AsyncParsableCommand {
             source.resume()
             return source
         }
-        _ = signalSources
 
-        print("voxmd is listening. Hold \(spec.name) to talk; release to file the notes. Ctrl-C quits.")
+        if monitor != nil {
+            print("voxmd is listening. Hold \(hotkey.name) to talk; release to file the notes. Ctrl-C quits.")
+        } else {
+            print("voxmd is listening on \(socketPath) only. Use `voxmd record toggle`. Ctrl-C quits.")
+        }
         Task { await retryEarlierRecordings(runtime) }
-        await coordinator.run(monitor.events())
-        #else
-        throw ValidationError("voxmd run is not available on this platform yet. Use `voxmd transcribe <file.wav>`.")
-        #endif
+        // Without a hotkey the stream never yields and never ends, which keeps the daemon alive for the socket.
+        await coordinator.run(monitor?.events() ?? AsyncStream<HotkeyEvent> { _ in })
+        // The sources must outlive the loop above: an optimized build releases a value after its last use, and a
+        // released source silently stops handling its signal, so SIGTERM would no longer stop the daemon.
+        withExtendedLifetime(signalSources) {}
+    }
+
+    /// What the control socket answers for each command.
+    static func answer(_ command: ControlCommand, coordinator: Coordinator) async -> ControlReply {
+        func start() async -> ControlReply {
+            if await coordinator.isRecording { return ControlReply(ok: false, message: "already recording") }
+            return await coordinator.startRecording()
+                ? ControlReply(ok: true, message: "recording")
+                : ControlReply(ok: false, message: "could not start recording; check the microphone")
+        }
+        func stop() async -> ControlReply {
+            await coordinator.stopRecording()
+                ? ControlReply(ok: true, message: "stopped; the notes are being filed")
+                : ControlReply(ok: false, message: "not recording")
+        }
+        switch command {
+        case .start: return await start()
+        case .stop: return await stop()
+        case .toggle: return await coordinator.isRecording ? await stop() : await start()
+        case .status: return ControlReply(ok: true, message: await coordinator.isRecording ? "recording" : "idle")
+        }
     }
 
     private func retryEarlierRecordings(_ runtime: Runtime) async {
@@ -82,14 +130,5 @@ struct Run: AsyncParsableCommand {
         } catch {
             printError("warning: could not retry earlier recordings: \(error)")
         }
-    }
-}
-
-/// Parses `hotkey.key`, turning a bad value into a message that names the config key.
-func parseHotkey(_ config: VoxMDConfig) throws -> HotkeySpec {
-    do {
-        return try HotkeySpec.parse(config.hotkey.key)
-    } catch {
-        throw ValidationError("hotkey.key: \(error)")
     }
 }
