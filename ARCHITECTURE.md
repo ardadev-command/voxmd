@@ -463,7 +463,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 |---|---|---|
 | **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
-| **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (microphone capture verified on hardware; the hotkey → note path is covered by fakes and still wants a hands-on run with a real model and LLM) |
+| **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM are still untried) |
 | **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
 | **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
 
@@ -505,5 +505,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   AsyncHTTPClient 1.37.1. The manifest pins lower bounds; `Package.resolved` is committed.
 - miniaudio opened the built-in microphone of an Apple-silicon Mac as 16 kHz mono f32 and delivered the expected
   number of frames with a non-silent signal (phase 2).
-- **Not yet verified:** the model size (~0.6 GB); a hands-on `voxmd run` with a real key press, model and LLM; and
-  which program macOS asks for permissions when the LaunchAgent runs (assumed: the `voxmd` binary).
+- A hands-on `voxmd run` with a real Right Option press worked end to end against local stand-in servers for
+  transcription and the LLM, and `SIGTERM` ended the daemon cleanly after the recording had been filed.
+- **Not yet verified:** the model size (~0.6 GB); `voxmd run` with a real Whisper model and LLM; and which program
+  macOS asks for permissions when the LaunchAgent runs (assumed: the `voxmd` binary).
