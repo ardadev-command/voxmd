@@ -63,6 +63,11 @@ swift build --traits Whisper
    `voxmd retry` lists unfinished recordings from the others, and if a machine is gone, take over with
    `voxmd retry --adopt <id>`.
 
+   Notes written before you set a name stay in `todos.md`. To continue in one file per machine, run
+   `voxmd adopt-notes` on one machine; it renames `todos.md` to `todos.macbook.md` and so on without changing
+   the content. If the sync service ever keeps two versions of a file (`todos 2.md`, "conflicted copy"), voxmd
+   warns you and does not write their notes again; merge the files by hand.
+
 ## Layout
 
 | Target | Purpose |

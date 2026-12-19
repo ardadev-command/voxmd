@@ -10,7 +10,8 @@ struct Runtime {
     let pipeline: Pipeline
     let outputDirectory: URL
     let inbox: SharedInbox
-    /// One line to show when the notes folder is evidently shared with other machines but `machine_name` is not set.
+    let store: MarkdownStore
+    /// Things to tell the user about a notes folder that is shared with other machines, or nil.
     let syncHint: String?
 
     private let journal: FileJournal
@@ -58,24 +59,51 @@ struct Runtime {
         let inbox = SharedInbox(directory: layout.inboxDirectory, machine: MachineID.current())
         let journal = FileJournal(directory: inbox.ownDirectory)
         self.inbox = inbox
-        self.syncHint = config.output.machineName.isEmpty && !inbox.otherMachines().isEmpty
-            ? "Note: other machines use this notes folder. Set output.machine_name in the config (a different one on each machine) "
-                + "so that they do not edit the same files and trigger sync conflicts."
-            : nil
+        self.syncHint = Self.syncHint(
+            layout: layout, hasName: !config.output.machineName.isEmpty, otherMachines: !inbox.otherMachines().isEmpty
+        )
         self.journal = journal
         self.unownedJournal = FileJournal(directory: layout.inboxDirectory)
         self.outputDirectory = layout.root
         self.keepAudioDays = config.output.keepAudioDays
+        let store = MarkdownStore(layout: layout)
+        self.store = store
         self.pipeline = Pipeline(
             transcriber: transcriber,
             organizer: organizer,
-            store: MarkdownStore(layout: layout),
+            store: store,
             journal: journal,
             hints: TranscriptionHints(
                 language: config.whisper.language == "auto" ? nil : config.whisper.language,
                 initialPrompt: config.whisper.initialPrompt.isEmpty ? nil : config.whisper.initialPrompt
             )
         )
+    }
+
+    private static func syncHint(layout: MarkdownLayout, hasName: Bool, otherMachines: Bool) -> String? {
+        var lines: [String] = []
+        if !hasName, otherMachines {
+            lines.append(
+                "Note: other machines use this notes folder. Set output.machine_name in the config (a different one on each "
+                    + "machine) so that they do not edit the same files and trigger sync conflicts."
+            )
+        }
+        if hasName, !layout.adoptableFiles().isEmpty {
+            let files = layout.adoptableFiles().map { "\($0.from) -> \($0.to)" }.joined(separator: ", ")
+            lines.append(
+                "Note: notes from before machine_name was set are still in the shared files. "
+                    + "voxmd adopt-notes renames them (\(files)). Run it on one machine only."
+            )
+        }
+        let copies = layout.conflictedCopies()
+        if !copies.isEmpty {
+            lines.append(
+                "Warning: the sync service found a file changed on two machines at once and kept both versions: "
+                    + "\(copies.joined(separator: ", ")). Their notes are not written again, "
+                    + "but compare the files and merge them by hand."
+            )
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// Releases the model and applies the audio retention setting. Call once, before exiting.

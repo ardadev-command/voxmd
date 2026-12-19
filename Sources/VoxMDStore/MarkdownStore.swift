@@ -52,15 +52,70 @@ public struct MarkdownLayout: Sendable, Equatable {
         root.appendingPathComponent(machineName.map { Self.fileName(target.fileName, machine: $0) } ?? target.fileName)
     }
 
-    /// Every file in the folder that can hold entries of this target: the shared file and those of all machines.
-    func existingFiles(for target: Target) -> [URL] {
+    private struct Parts {
+        var stem: String
+        var suffix: String
+    }
+
+    private static func parts(_ target: Target) -> Parts {
         let url = URL(fileURLWithPath: target.fileName)
-        let prefix = url.deletingPathExtension().lastPathComponent + "."
-        let suffix = url.pathExtension.isEmpty ? "" : "." + url.pathExtension
+        return Parts(
+            stem: url.deletingPathExtension().lastPathComponent,
+            suffix: url.pathExtension.isEmpty ? "" : "." + url.pathExtension
+        )
+    }
+
+    /// Whether `middle`, the part of a file name between the stem and the extension, is `.<machine name>`.
+    private static func isMachineName(_ middle: Substring) -> Bool {
+        guard middle.hasPrefix(".") else { return false }
+        let name = middle.dropFirst()
+        return !name.isEmpty && !name.contains("conflict")
+            && name.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// Names in the folder that start like this target's file and are not the shared file: the files of
+    /// machines, and the copies a sync service makes when it cannot merge (`todos 2.md`,
+    /// `todos (conflicted copy).md`, `todos.sync-conflict-….md`).
+    private func related(_ target: Target) -> (machines: [String], conflicts: [String]) {
+        let parts = Self.parts(target)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.sorted()
-            .filter { $0 == target.fileName || ($0.hasPrefix(prefix) && $0.hasSuffix(suffix) && $0.count > prefix.count + suffix.count) }
+        var machines: [String] = []
+        var conflicts: [String] = []
+        for name in names.sorted() where name != target.fileName && name.hasSuffix(parts.suffix) {
+            guard name.hasPrefix(parts.stem), name.count > parts.stem.count + parts.suffix.count else { continue }
+            let middle = name.dropFirst(parts.stem.count).dropLast(parts.suffix.count)
+            if Self.isMachineName(middle) {
+                machines.append(name)
+            } else if middle.hasPrefix(" ") || middle.hasPrefix(".") {
+                conflicts.append(name)
+            }
+        }
+        return (machines, conflicts)
+    }
+
+    /// Every file in the folder that can hold entries of this target: the shared file, those of all machines
+    /// and conflicted copies, whose entries were written all the same.
+    func existingFiles(for target: Target) -> [URL] {
+        let related = related(target)
+        let shared = FileManager.default.fileExists(atPath: root.appendingPathComponent(target.fileName).path)
+        return ((shared ? [target.fileName] : []) + related.machines + related.conflicts)
             .map { root.appendingPathComponent($0) }
+    }
+
+    /// Copies a sync service made of the output files because they were changed on two machines at once.
+    /// Their entries still count as written, but the user has two versions to reconcile by hand.
+    public func conflictedCopies() -> [String] {
+        [todos, ideas, techNotes].flatMap { related($0).conflicts }
+    }
+
+    /// Shared files that predate `machineName` and could move to this machine's name: `(from, to)`.
+    public func adoptableFiles() -> [(from: String, to: String)] {
+        guard let machineName else { return [] }
+        return [todos, ideas, techNotes].compactMap { target in
+            let from = target.fileName
+            let to = Self.fileName(from, machine: machineName)
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(from).path) ? (from, to) : nil
+        }
     }
 
     func target(for category: NoteCategory) -> Target {
@@ -83,11 +138,48 @@ public actor MarkdownStore: NoteStore {
     private let layout: MarkdownLayout
     private let timeZone: TimeZone
     private let machineID: String
+    private let now: @Sendable () -> Date
 
-    public init(layout: MarkdownLayout, timeZone: TimeZone = .current, machineID: String = MachineID.current()) {
+    public init(
+        layout: MarkdownLayout,
+        timeZone: TimeZone = .current,
+        machineID: String = MachineID.current(),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.layout = layout
         self.timeZone = timeZone
         self.machineID = machineID
+        self.now = now
+    }
+
+    /// What `adoptSharedFiles()` did with one file.
+    public struct Adoption: Sendable, Equatable {
+        public var from: String
+        public var to: String
+        /// `false`: `to` already exists, and joining two files would mean rewriting one of them.
+        public var moved: Bool
+    }
+
+    /// Gives the shared files that exist from before `machine_name` was set (`todos.md`) this machine's
+    /// name (`todos.macbook.md`), so notes written so far and new ones end up in one file. The content is not
+    /// touched, the file is only renamed. Run it on one machine only: the other machines then see the file
+    /// move through the sync service.
+    public func adoptSharedFiles() async throws -> [Adoption] {
+        guard layout.machineName != nil else { throw StoreError.machineNameNotSet }
+        let lockURL = layout.stateDirectory.appendingPathComponent("lock")
+        return try FileLock.withExclusiveLock(at: lockURL) {
+            try claimMachineName()
+            let files = FileManager.default
+            return try layout.adoptableFiles().map { pair in
+                let from = layout.root.appendingPathComponent(pair.from)
+                let to = layout.root.appendingPathComponent(pair.to)
+                guard !files.fileExists(atPath: to.path) else {
+                    return Adoption(from: pair.from, to: pair.to, moved: false)
+                }
+                try files.moveItem(at: from, to: to)
+                return Adoption(from: pair.from, to: pair.to, moved: true)
+            }
+        }
     }
 
     public func append(_ items: [NoteItem], source: Transcript) async throws {
@@ -112,19 +204,12 @@ public actor MarkdownStore: NoteStore {
 
     // MARK: - Machine name
 
-    /// Records that this machine owns `machine_name`, or fails if another machine does. The usual cause is a
-    /// config file copied to a second machine. Best effort: it relies on the sync service delivering the file.
+    /// Fails if another machine owns `machine_name`. The usual cause is a config file copied to a second
+    /// machine. It is checked on every write, because two machines that claim the name before the sync
+    /// service has delivered either claim only find out later; see `MachineClaims`.
     private func claimMachineName() throws {
         guard let name = layout.machineName else { return }
-        let relative = ".voxmd/machine-names/\(name)"
-        let url = layout.root.appendingPathComponent(relative)
-        if let owner = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-           !owner.isEmpty {
-            guard owner == machineID else { throw StoreError.machineNameTaken(name: name, claimFile: relative) }
-            return
-        }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try machineID.write(to: url, atomically: true, encoding: .utf8)
+        try MachineClaims(root: layout.root, name: name).ensureOwned(by: machineID, at: now())
     }
 
     // MARK: - File handling

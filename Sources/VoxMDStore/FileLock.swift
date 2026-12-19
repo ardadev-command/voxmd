@@ -10,6 +10,7 @@ import Musl
 public enum StoreError: Error, Equatable, CustomStringConvertible {
     case lockFailed(path: String, errno: Int32)
     case machineNameTaken(name: String, claimFile: String)
+    case machineNameNotSet
 
     public var description: String {
         switch self {
@@ -18,6 +19,8 @@ public enum StoreError: Error, Equatable, CustomStringConvertible {
         case .machineNameTaken(let name, let claimFile):
             "output.machine_name \"\(name)\" is already used by another machine. Choose a different name here, "
                 + "or delete \(claimFile) in the notes folder if that machine is gone."
+        case .machineNameNotSet:
+            "output.machine_name is not set. Set a name for this machine in the config first."
         }
     }
 }

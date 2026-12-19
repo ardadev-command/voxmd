@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import VoxMDConfig
 import VoxMDCore
+import VoxMDStore
 import VoxMDWhisper
 
 extension ConfigOptions {
@@ -158,5 +159,42 @@ struct Retry: AsyncParsableCommand {
             print("  \(entry.id)  \(entry.createdAt.formatted(.iso8601))")
         }
         print("If the machine that made one will not finish it, take it over with: voxmd retry --adopt <id>")
+    }
+}
+
+struct AdoptNotes: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "adopt-notes",
+        abstract: "Give the notes written before output.machine_name was set this machine's name.",
+        discussion: """
+            Renames todos.md to todos.<name>.md, and likewise for the other files, so old and new notes are in \
+            one file. The content is not changed. Run it on one machine only: the others see the files move \
+            through the sync service. A file whose new name already exists is left alone.
+            """
+    )
+
+    @OptionGroup var options: ConfigOptions
+
+    func run() async throws {
+        let runtime = Runtime(config: try options.load())
+        let results: [MarkdownStore.Adoption]
+        do {
+            results = try await runtime.store.adoptSharedFiles()
+        } catch {
+            printError("Could not adopt the notes: \(error)")
+            throw ExitCode.failure
+        }
+
+        if results.isEmpty { print("Nothing to adopt: there are no shared note files.") }
+        var skipped = false
+        for result in results {
+            if result.moved {
+                print("\(result.from) -> \(result.to)")
+            } else {
+                skipped = true
+                printError("\(result.from) kept: \(result.to) exists already. Merge the two by hand.")
+            }
+        }
+        if skipped { throw ExitCode.failure }
     }
 }

@@ -308,8 +308,14 @@ A CLI that sorts spoken thoughts into Markdown files.
   that, so every file needs a single writer. With `output.machine_name = "macbook"` this machine writes
   `todos.macbook.md`, `project-ideas.macbook.md` and so on, and another machine its own set. Idempotency still holds
   across all of them: an entry is recognised by its `vx:` marker in the shared file and in every machine's file. The
-  name is claimed in `.voxmd/machine-names/<name>` with the machine ID, so the same config copied to a second machine
-  is refused instead of silently sharing a file. Left empty (the default), one shared set of files is used.
+  name is claimed in `.voxmd/claims/<name>/<machine-id>.json`, one file per machine so that the claim itself is never
+  a file two machines write. The claims are checked on every write: when two machines claimed the same name before the
+  sync service delivered either claim, the earliest claim (then the machine ID) wins on both sides and the other machine
+  is refused from then on, its recordings staying pending. Left empty (the default), one shared set of files is used.
+  Copies the sync service makes of an output file it could not merge (`todos 2.md`, `… (conflicted copy).md`,
+  `….sync-conflict-….md`) are recognised: their entries count as written, and the CLI warns that they need merging.
+  Notes from before the name was set stay in `todos.md` until `voxmd adopt-notes` renames the shared files to this
+  machine's names (content untouched, so the append-only rule holds; a file whose new name exists is left alone).
 
 ### 4.6 Daemon, CLI and UX
 Commands (`swift-argument-parser`):
@@ -321,6 +327,7 @@ Commands (`swift-argument-parser`):
 | `voxmd doctor` | Check permissions, microphone, model file, LLM reachability, hotkey device |
 | `voxmd models pull\|list` | Manage Whisper models |
 | `voxmd retry [--adopt <id>]` | Reprocess this machine's pending recordings, optionally taking over one from another machine |
+| `voxmd adopt-notes` | Rename the shared note files (`todos.md`) to this machine's `machine_name` files, once, on one machine |
 | `voxmd config init\|path\|check` | Create, locate and validate the TOML config |
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
@@ -461,8 +468,11 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
    has caught up produce a conflict, which the service resolves its own way (typically a conflicted copy). That is
    why `machine_name` exists, but it is opt-in: voxmd cannot tell that a folder is synced, only hint at it when it
    finds another machine's inbox. What remains with it set: editing another machine's file by hand (ticking a box
-   in Obsidian) while that machine appends to it, and the name check, which depends on the sync service having
-   delivered the claim file.
+   in Obsidian) while that machine appends to it. Nothing on the writing side can prevent that, because the writer
+   cannot know about an edit the sync service has not delivered yet; only write-once files would, at the price of a
+   very different layout. voxmd therefore detects the conflicted copies the service leaves behind and says so. The
+   name claim no longer depends on the sync service having delivered a claim before the first write: a race is
+   resolved once the files have arrived, at the cost of the losing machine having written some notes meanwhile.
 
 ## 10. Research notes (verified 2026-12-15)
 - whisper.cpp latest release is **v1.9.6** (2026-11-23); this tag has no root `Package.swift`, and the README points

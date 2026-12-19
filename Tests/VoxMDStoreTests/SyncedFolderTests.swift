@@ -11,12 +11,26 @@ import VoxMDCore
     private static let utc = TimeZone(identifier: "UTC")!
 
     private func store(
-        _ disk: TempDirectory, machineName: String? = nil, machineID: String = "id-1"
+        _ disk: TempDirectory, machineName: String? = nil, machineID: String = "id-1", clock: Date = morning
     ) -> MarkdownStore {
         MarkdownStore(
             layout: MarkdownLayout(root: disk.url, machineName: machineName),
-            timeZone: Self.utc, machineID: machineID
+            timeZone: Self.utc, machineID: machineID, now: { clock }
         )
+    }
+
+    /// Delivers the claim files of `from` to `to`, as a sync service would. Files have different names on
+    /// every machine, so this never overwrites anything.
+    private func sync(claimsOf from: TempDirectory, to: TempDirectory) throws {
+        let files = FileManager.default
+        let source = from.url.appendingPathComponent(".voxmd/claims", isDirectory: true)
+        guard let enumerator = files.enumerator(atPath: source.path) else { return }
+        for case let relative as String in enumerator where relative.hasSuffix(".json") {
+            let target = to.url.appendingPathComponent(".voxmd/claims/\(relative)")
+            try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? files.removeItem(at: target)
+            try files.copyItem(at: source.appendingPathComponent(relative), to: target)
+        }
     }
 
     private func transcript(_ id: String) -> Transcript {
@@ -100,7 +114,7 @@ import VoxMDCore
 
         // Same config copied to a second machine.
         let imposter = store(disk, machineName: "mac", machineID: "id-b")
-        await #expect(throws: StoreError.machineNameTaken(name: "mac", claimFile: ".voxmd/machine-names/mac")) {
+        await #expect(throws: StoreError.machineNameTaken(name: "mac", claimFile: ".voxmd/claims/mac/id-a.json")) {
             try await imposter.append([.sample(.todo, "Second")], source: transcript("T2"))
         }
         #expect(try !disk.read("todos.mac.md").contains("vx:T2.0"))
@@ -114,6 +128,172 @@ import VoxMDCore
     @Test func sharedModeNeedsNoNameClaim() async throws {
         let disk = try TempDirectory()
         try await store(disk).append([.sample(.todo, "Task")], source: transcript("T1"))
-        #expect(!disk.exists(".voxmd/machine-names"))
+        #expect(!disk.exists(".voxmd/claims"))
+    }
+
+    // MARK: - Two machines claim the same name before the sync service has delivered anything
+
+    @Test func whenBothClaimBeforeTheSyncTheEarlierClaimKeepsTheName() async throws {
+        let a = try TempDirectory()
+        let b = try TempDirectory()
+        let early = Self.morning
+        let late = Self.morning.addingTimeInterval(5)
+        // Neither disk has seen the other's claim, so both writes are accepted.
+        try await store(a, machineName: "mac", machineID: "id-a", clock: early)
+            .append([.sample(.todo, "A")], source: transcript("TA"))
+        try await store(b, machineName: "mac", machineID: "id-b", clock: late)
+            .append([.sample(.todo, "B")], source: transcript("TB"))
+
+        try sync(claimsOf: a, to: b)
+        try sync(claimsOf: b, to: a)
+
+        // From now on both machines agree on the owner.
+        await #expect(throws: StoreError.machineNameTaken(name: "mac", claimFile: ".voxmd/claims/mac/id-a.json")) {
+            try await store(b, machineName: "mac", machineID: "id-b", clock: late)
+                .append([.sample(.todo, "B2")], source: transcript("TB2"))
+        }
+        try await store(a, machineName: "mac", machineID: "id-a", clock: early)
+            .append([.sample(.todo, "A2")], source: transcript("TA2"))
+        #expect(try a.read("todos.mac.md").contains("vx:TA2.0"))
+        #expect(try !b.read("todos.mac.md").contains("vx:TB2.0"))
+    }
+
+    @Test func theMachineIDDecidesWhenTheClaimsAreSimultaneous() async throws {
+        let a = try TempDirectory()
+        let b = try TempDirectory()
+        try await store(a, machineName: "mac", machineID: "id-a").append([.sample()], source: transcript("TA"))
+        try await store(b, machineName: "mac", machineID: "id-b").append([.sample()], source: transcript("TB"))
+        try sync(claimsOf: a, to: b)
+        try sync(claimsOf: b, to: a)
+
+        await #expect(throws: StoreError.self) {
+            try await store(b, machineName: "mac", machineID: "id-b").append([.sample()], source: transcript("TB2"))
+        }
+        try await store(a, machineName: "mac", machineID: "id-a").append([.sample()], source: transcript("TA2"))
+    }
+
+    @Test func claimsOfDifferentMachinesAreDifferentFiles() async throws {
+        let a = try TempDirectory()
+        let b = try TempDirectory()
+        try await store(a, machineName: "mac", machineID: "id-a").append([.sample()], source: transcript("TA"))
+        try await store(b, machineName: "mac", machineID: "id-b").append([.sample()], source: transcript("TB"))
+
+        #expect(a.exists(".voxmd/claims/mac/id-a.json"))
+        #expect(b.exists(".voxmd/claims/mac/id-b.json"))
+        #expect(!a.exists(".voxmd/claims/mac/id-b.json"))
+    }
+
+    @Test func aLaterMachineIsRefusedWithoutLeavingAClaim() async throws {
+        let disk = try TempDirectory()
+        try await store(disk, machineName: "mac", machineID: "id-a").append([.sample()], source: transcript("T1"))
+        await #expect(throws: StoreError.self) {
+            try await store(disk, machineName: "mac", machineID: "id-b").append([.sample()], source: transcript("T2"))
+        }
+        #expect(!disk.exists(".voxmd/claims/mac/id-b.json"))
+    }
+
+    @Test func aNameClaimedByTheFirstVersionIsStillHonoured() async throws {
+        let disk = try TempDirectory()
+        try FileManager.default.createDirectory(
+            at: disk.url.appendingPathComponent(".voxmd/machine-names"), withIntermediateDirectories: true
+        )
+        try "id-a\n".write(
+            to: disk.url.appendingPathComponent(".voxmd/machine-names/mac"), atomically: true, encoding: .utf8
+        )
+
+        await #expect(throws: StoreError.machineNameTaken(name: "mac", claimFile: ".voxmd/machine-names/mac")) {
+            try await store(disk, machineName: "mac", machineID: "id-b").append([.sample()], source: transcript("T1"))
+        }
+        try await store(disk, machineName: "mac", machineID: "id-a").append([.sample()], source: transcript("T2"))
+        #expect(try disk.read("todos.mac.md").contains("vx:T2.0"))
+    }
+
+    // MARK: - Conflicted copies
+
+    @Test func conflictedCopiesAreReportedAndTheirEntriesStillCount() async throws {
+        let disk = try TempDirectory()
+        try await store(disk, machineName: "mac").append([.sample(.todo, "Task")], source: transcript("T1"))
+        let written = try disk.read("todos.mac.md")
+        for name in ["todos 2.md", "todos.mac (conflicted copy).md", "todos.sync-conflict-20261215-ABC.md"] {
+            try written.write(to: disk.url.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        // Files that merely look similar are not conflicts.
+        for name in ["todos-archive.md", "todos.linux.md", "todos.md.bak", "project-ideas.mac.md"] {
+            try "x".write(to: disk.url.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        let layout = MarkdownLayout(root: disk.url, machineName: "mac")
+        #expect(layout.conflictedCopies() == [
+            "todos 2.md", "todos.mac (conflicted copy).md", "todos.sync-conflict-20261215-ABC.md",
+        ])
+
+        // The note in the copy of the file counts as written: a retry does not add it a second time.
+        try FileManager.default.removeItem(at: disk.url.appendingPathComponent("todos.mac.md"))
+        try await store(disk, machineName: "mac").append([.sample(.todo, "Task")], source: transcript("T1"))
+        #expect(!disk.exists("todos.mac.md"))
+    }
+
+    // MARK: - Notes from before the name was set
+
+    @Test func adoptingGivesTheSharedFilesTheMachineNameWithoutChangingThem() async throws {
+        let disk = try TempDirectory()
+        try await store(disk).append(
+            [.sample(.todo, "Old"), .sample(.idea, "Idea")], source: transcript("OLD")
+        )
+        let todos = try disk.read("todos.md")
+        let ideas = try disk.read("project-ideas.md")
+
+        let named = store(disk, machineName: "mac")
+        let results = try await named.adoptSharedFiles()
+
+        #expect(results == [
+            .init(from: "todos.md", to: "todos.mac.md", moved: true),
+            .init(from: "project-ideas.md", to: "project-ideas.mac.md", moved: true),
+        ])
+        #expect(!disk.exists("todos.md"))
+        #expect(try disk.read("todos.mac.md") == todos)
+        #expect(try disk.read("project-ideas.mac.md") == ideas)
+
+        // New notes now continue in the same file, and a retry of an old one adds nothing.
+        try await named.append([.sample(.todo, "New")], source: transcript("NEW"))
+        try await named.append([.sample(.todo, "Old")], source: transcript("OLD"))
+        let after = try disk.read("todos.mac.md")
+        #expect(after.hasPrefix(todos))
+        #expect(after.contains("vx:NEW.0"))
+        #expect(after.components(separatedBy: "vx:OLD.0").count == 2)
+
+        #expect(try await named.adoptSharedFiles().isEmpty)
+    }
+
+    @Test func adoptingNeverMergesTwoFiles() async throws {
+        let disk = try TempDirectory()
+        try await store(disk).append([.sample(.todo, "Old")], source: transcript("OLD"))
+        try await store(disk, machineName: "mac").append([.sample(.todo, "Mine")], source: transcript("MINE"))
+        let shared = try disk.read("todos.md")
+        let mine = try disk.read("todos.mac.md")
+
+        let results = try await store(disk, machineName: "mac").adoptSharedFiles()
+
+        #expect(results == [.init(from: "todos.md", to: "todos.mac.md", moved: false)])
+        #expect(try disk.read("todos.md") == shared)
+        #expect(try disk.read("todos.mac.md") == mine)
+    }
+
+    @Test func adoptingNeedsAMachineName() async throws {
+        let disk = try TempDirectory()
+        await #expect(throws: StoreError.machineNameNotSet) {
+            try await store(disk).adoptSharedFiles()
+        }
+    }
+
+    @Test func adoptingIsRefusedForAnotherMachinesName() async throws {
+        let disk = try TempDirectory()
+        try await store(disk).append([.sample()], source: transcript("OLD"))
+        try await store(disk, machineName: "mac", machineID: "id-a").append([.sample()], source: transcript("T1"))
+
+        await #expect(throws: StoreError.self) {
+            try await store(disk, machineName: "mac", machineID: "id-b").adoptSharedFiles()
+        }
+        #expect(disk.exists("todos.md"))
     }
 }
