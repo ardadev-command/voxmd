@@ -85,6 +85,22 @@ let package = Package(
         ),
         .testTarget(name: "VoxMDConfigTests", dependencies: ["VoxMDConfig"]),
 
+        // Microphone capture: miniaudio behind a small C shim.
+        .target(
+            name: "CMiniaudio",
+            cSettings: [.define("MA_NO_RUNTIME_LINKING", .when(platforms: [.macOS]))],
+            linkerSettings: [
+                .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
+                .linkedFramework("CoreAudio", .when(platforms: [.macOS])),
+                .linkedFramework("AudioToolbox", .when(platforms: [.macOS])),
+                .linkedLibrary("m", .when(platforms: [.linux])),
+                .linkedLibrary("pthread", .when(platforms: [.linux])),
+                .linkedLibrary("dl", .when(platforms: [.linux])),
+            ]
+        ),
+        .target(name: "VoxMDAudio", dependencies: ["VoxMDCore", "CMiniaudio"]),
+        .testTarget(name: "VoxMDAudioTests", dependencies: ["VoxMDAudio", "VoxMDCore"]),
+
         // Command-line entry point.
         .executableTarget(
             name: "voxmd",
