@@ -7,12 +7,13 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
     public var whisper = Whisper()
     public var llm = LLM()
     public var output = Output()
+    public var feedback = Feedback()
 
     public init() {}
 
     public static let `default` = VoxMDConfig()
 
-    enum CodingKeys: String, CodingKey { case hotkey, audio, whisper, llm, output }
+    enum CodingKeys: String, CodingKey { case hotkey, audio, whisper, llm, output, feedback }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -21,6 +22,7 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         whisper = try c.value(.whisper, default: Whisper())
         llm = try c.value(.llm, default: LLM())
         output = try c.value(.output, default: Output())
+        feedback = try c.value(.feedback, default: Feedback())
     }
 
     // MARK: - Sections
@@ -132,6 +134,23 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             apiKeyEnv = try c.value(.apiKeyEnv, default: apiKeyEnv)
             temperature = try c.flexibleDouble(.temperature, default: temperature)
             timeoutSeconds = try c.value(.timeoutSeconds, default: timeoutSeconds)
+        }
+    }
+
+    public struct Feedback: Codable, Sendable, Equatable {
+        /// Short sounds when recording starts and stops and when notes were saved or something failed.
+        public var sounds: Bool = true
+        /// A desktop notification with the result of each recording.
+        public var notifications: Bool = true
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey { case sounds, notifications }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sounds = try c.value(.sounds, default: sounds)
+            notifications = try c.value(.notifications, default: notifications)
         }
     }
 

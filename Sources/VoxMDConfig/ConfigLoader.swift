@@ -141,6 +141,10 @@ public enum ConfigLoader {
         temperature = \(config.llm.temperature)
         timeout_seconds = \(config.llm.timeoutSeconds)
 
+        [feedback]
+        sounds = \(config.feedback.sounds)                      # short cues when recording starts, stops, and for the result
+        notifications = \(config.feedback.notifications)               # a desktop notification with the result
+
         [output]
         root = \(quoted(config.output.root))
         todos = \(quoted(config.output.todos))

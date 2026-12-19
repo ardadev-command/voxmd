@@ -36,6 +36,13 @@ import Testing
         #expect(config.hotkey == VoxMDConfig.default.hotkey)
     }
 
+    @Test func feedbackIsOnByDefaultAndCanBeSwitchedOff() throws {
+        #expect(VoxMDConfig.default.feedback.sounds && VoxMDConfig.default.feedback.notifications)
+        let quiet = try ConfigLoader.parse("[feedback]\nsounds = false")
+        #expect(quiet.feedback.sounds == false)
+        #expect(quiet.feedback.notifications == true)
+    }
+
     @Test func exampleFileMatchesTheDefaults() throws {
         #expect(try ConfigLoader.parse(ConfigLoader.exampleTOML()) == .default)
     }
