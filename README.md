@@ -7,6 +7,10 @@ Targets macOS and Linux, written in Swift 6.
 
 > **Status:** early development. On macOS and Linux you can hold a hotkey, talk and get notes, and turn a WAV file into
 > notes. See the roadmap in [ARCHITECTURE.md](ARCHITECTURE.md).
+>
+> **Linux live recording is not hand-tested yet.** It is covered by automated tests, a virtual keyboard and a systemd
+> run on a VM, but nobody has used it with a physical keyboard, a microphone and a desktop. Expect rough edges and
+> please report them.
 
 ## Build and test
 
@@ -55,7 +59,7 @@ swift build --traits Whisper
    be given to launchd with `launchctl setenv VOXMD_API_KEY <key>` because a login item does not see your shell.
    `voxmd service uninstall` removes it.
 
-   **Linux:** the default hotkey is **Right Alt** (`KEY_RIGHTALT`; `hotkey.key` also takes `KEY_F13` and the like, or
+   **Linux** (not hand-tested on a real desktop yet): the default hotkey is **Right Alt** (`KEY_RIGHTALT`; `hotkey.key` also takes `KEY_F13` and the like, or
    the macOS names such as `right_option`). voxmd reads the key from `/dev/input`, which works on X11 and Wayland alike
    but needs your user in the `input` group:
 

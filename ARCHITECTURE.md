@@ -487,7 +487,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 | **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
 | **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM then worked too, see the research notes) |
-| **3 – Linux live** ✅ | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Linux (verified in a container with a virtual keyboard and on a Fedora VM under a real systemd, not on a desktop with a physical keyboard and microphone; see the research notes) |
+| **3 – Linux live** ✅ (not hand-tested) | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Linux (verified in a container with a virtual keyboard and on a Fedora VM under a real systemd, not on a desktop with a physical keyboard and microphone; see the research notes) |
 | **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
 
 ---
@@ -545,3 +545,9 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   `systemd-analyze verify`, a path with spaces, restart after `SIGKILL`, and `systemctl stop` staying stopped. That run
   found the `SIGTERM` bug described under Service. What it cannot show is a real keyboard on a Wayland or X11
   desktop, a microphone, and `notify-send` / `canberra-gtk-play` (absent in both environments).
+- **Phase 3 has not been hand-tested.** The author has not yet used the Linux flow with a physical keyboard, a
+  microphone and a desktop session, so the exit criterion ("same flow on Linux") is met by automated and VM checks only.
+  Still open: the hotkey on a real X11 and Wayland desktop (including `input` group setup), recording from a real
+  microphone through PulseAudio or PipeWire, `notify-send` / `canberra-gtk-play` output, desktop shortcuts bound to
+  `voxmd record`, and the systemd unit on a full login session. Treat Linux live recording as unverified until a hands-on
+  run is recorded here, as was done for macOS in phase 2.
