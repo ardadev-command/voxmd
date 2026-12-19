@@ -348,7 +348,7 @@ Commands (`swift-argument-parser`):
 | `voxmd doctor` | Check config, hotkey, permissions, input devices, model file, LLM reachability, notes folder |
 | `voxmd service install\|uninstall\|status` | Manage the macOS LaunchAgent or the Linux `systemd --user` unit |
 | `voxmd models pull\|list` | Manage Whisper models |
-| `voxmd retry [--adopt <id>]` | Reprocess this machine's pending recordings, optionally taking over one from another machine |
+| `voxmd retry [--list] [<id>…] [--adopt <id>]` | Reprocess this machine's pending recordings (all, or only the named ones; `--list` shows what waits and why), optionally taking over one from another machine |
 | `voxmd adopt-notes` | Rename the shared note files (`todos.md`) to this machine's `machine_name` files, once, on one machine |
 | `voxmd config init\|path\|check` | Create, locate and validate the TOML config |
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |

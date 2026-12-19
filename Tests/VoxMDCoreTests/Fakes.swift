@@ -152,3 +152,12 @@ extension AudioClip {
         AudioClip(samples: [Float](repeating: 0, count: Int(seconds * Double(AudioClip.defaultSampleRate))))
     }
 }
+
+/// Gathers values from a `@Sendable` callback.
+final class Collected<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Value] = []
+
+    func add(_ value: Value) { lock.withLock { items.append(value) } }
+    var values: [Value] { lock.withLock { items } }
+}

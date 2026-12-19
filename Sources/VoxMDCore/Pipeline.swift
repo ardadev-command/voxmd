@@ -64,14 +64,29 @@ public actor Pipeline {
         return try await advanceClaimed(entry)
     }
 
-    /// Resumes every unfinished journal entry that nobody else is working on, oldest first.
-    public func retryPending() async throws -> RetryReport {
+    /// The unfinished journal entries, oldest first, whether or not someone is working on them.
+    public func pendingEntries() async throws -> [JournalEntry] {
+        try await journal.pending()
+    }
+
+    /// Resumes unfinished journal entries that nobody else is working on, oldest first.
+    ///
+    /// - Parameters:
+    ///   - ids: Only resume these entries; `nil` resumes all of them.
+    ///   - onEntry: Called with each entry's ID and outcome as soon as it is processed, so a caller can show
+    ///     progress while a slow stage runs for the next one.
+    public func retryPending(
+        only ids: Set<String>? = nil,
+        onEntry: (@Sendable (String, PipelineOutcome) -> Void)? = nil
+    ) async throws -> RetryReport {
         var report = RetryReport()
-        for candidate in try await journal.pending() {
+        for candidate in try await journal.pending() where ids?.contains(candidate.id) ?? true {
             // `candidate` may be stale by now; only the entry returned with the claim is safe to resume.
             switch try await journal.claim(id: candidate.id) {
             case .claimed(let entry):
-                report.outcomes.append(try await advanceClaimed(entry))
+                let outcome = try await advanceClaimed(entry)
+                report.outcomes.append(outcome)
+                onEntry?(entry.id, outcome)
             case .busy:
                 report.busy.append(candidate.id)
             case .notPending:

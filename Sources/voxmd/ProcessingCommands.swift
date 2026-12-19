@@ -74,12 +74,19 @@ struct Retry: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Finish recordings that could not be processed earlier.",
         discussion: """
-            Only recordings made on this machine are processed. If the notes folder is synced, unfinished \
-            recordings from other machines are listed, and can be taken over with --adopt.
+            Without arguments every unfinished recording of this machine is processed, oldest first. Name \
+            one or more IDs to process only those, or use --list to see what is waiting and why, without \
+            processing anything.
+
+            If the notes folder is synced, unfinished recordings from other machines are listed, and can be \
+            taken over with --adopt.
             """
     )
 
     @OptionGroup var options: ConfigOptions
+
+    @Flag(name: .long, help: "Show the unfinished recordings and why they are waiting; process nothing.")
+    var list = false
 
     @Option(
         name: .long,
@@ -91,8 +98,25 @@ struct Retry: AsyncParsableCommand {
     )
     var adopt: [String] = []
 
+    @Argument(help: "Only process these recordings (IDs as shown by --list).")
+    var ids: [String] = []
+
+    func validate() throws {
+        if list, !adopt.isEmpty || !ids.isEmpty {
+            throw ValidationError("--list only shows recordings; it cannot be combined with IDs or --adopt.")
+        }
+    }
+
     func run() async throws {
-        let runtime = Runtime(config: try options.load())
+        let config = try options.load()
+        let runtime = Runtime(config: config)
+        if list { return try await show(runtime) }
+
+        if !ids.isEmpty, config.whisper.backend == .local, !WhisperTranscriber.isAvailable {
+            await runtime.shutdown()
+            throw ValidationError(TranscriptionError.localBackendUnavailable.description)
+        }
+
         var adoptionFailed = false
         let report: RetryReport
         let foreign: [JournalEntry]
@@ -108,8 +132,29 @@ struct Retry: AsyncParsableCommand {
                 }
                 adoptionFailed = true
             }
-            report = try await runtime.pipeline.retryPending()
+
+            let own = try await runtime.pipeline.pendingEntries()
+            let foreignNow = try await runtime.inbox.foreignPending()
+            let unknown = ids.filter { id in !own.contains { $0.id == id } }
+            if !unknown.isEmpty {
+                await runtime.shutdown()
+                for id in unknown {
+                    let hint = foreignNow.contains { $0.id == id } ? " It belongs to another machine; take it over with --adopt \(id)." : ""
+                    printError("\(id): not an unfinished recording of this machine.\(hint)")
+                }
+                printError("Run `voxmd retry --list` to see what is waiting.")
+                throw ExitCode.failure
+            }
+
+            if !(ids.isEmpty ? own : own.filter { ids.contains($0.id) }).isEmpty {
+                print("Processing \(ids.isEmpty ? own.count : ids.count) recording(s)...")
+            }
+            report = try await runtime.pipeline.retryPending(only: ids.isEmpty ? nil : Set(ids)) { id, outcome in
+                print(Self.line(for: id, outcome))
+            }
             foreign = try await runtime.inbox.foreignPending()
+        } catch let code as ExitCode {
+            throw code
         } catch {
             await runtime.shutdown()
             printError("Could not read or update the journal: \(error)")
@@ -126,7 +171,42 @@ struct Retry: AsyncParsableCommand {
         if failed || adoptionFailed { throw ExitCode.failure }
     }
 
-    /// Prints what happened to this machine's recordings. Returns whether any of them is still failing.
+    /// `--list`: what is waiting here and what belongs to other machines.
+    private func show(_ runtime: Runtime) async throws {
+        let own: [JournalEntry]
+        let foreign: [JournalEntry]
+        do {
+            own = try await runtime.pipeline.pendingEntries()
+            foreign = try await runtime.inbox.foreignPending()
+        } catch {
+            await runtime.shutdown()
+            printError("Could not read the journal: \(error)")
+            throw ExitCode.failure
+        }
+        await runtime.shutdown()
+
+        let now = Date()
+        if own.isEmpty {
+            print("Nothing is waiting.")
+        } else {
+            print("Waiting on this machine (\(own.count)):")
+            for entry in own { print(PendingListing.describe(entry, now: now)) }
+            print("Process them with `voxmd retry`, or pick some: `voxmd retry <id>`.")
+        }
+        if !foreign.isEmpty { describe(foreign) }
+        if let hint = runtime.syncHint { printError(hint) }
+    }
+
+    private static func line(for id: String, _ outcome: PipelineOutcome) -> String {
+        switch outcome {
+        case .stored(let count): "  \(id)  saved \(count) \(count == 1 ? "note" : "notes")"
+        case .nothingToStore: "  \(id)  no notes in it"
+        case .deferred(_, let message):
+            "  \(id)  still waiting: \(message.split(whereSeparator: \.isNewline).first.map(String.init) ?? message)"
+        }
+    }
+
+    /// Prints the totals for this machine's recordings. Returns whether any of them is still failing.
     private func summarize(_ report: RetryReport) -> Bool {
         let outcomes = report.outcomes
         guard !outcomes.isEmpty else {
@@ -139,16 +219,13 @@ struct Retry: AsyncParsableCommand {
         var failed = 0
         for outcome in outcomes {
             switch outcome {
-            case .stored(let count):
-                saved += count
-            case .nothingToStore:
-                empty += 1
-            case .deferred(let id, let message):
-                failed += 1
-                printError("\(id): \(message)")
+            case .stored(let count): saved += count
+            case .nothingToStore: empty += 1
+            case .deferred: failed += 1
             }
         }
         print("Recordings: \(outcomes.count). Notes saved: \(saved). Without notes: \(empty). Still pending: \(failed).")
+        if failed > 0 { print("See why with `voxmd retry --list`.") }
         return failed > 0
     }
 

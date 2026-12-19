@@ -142,6 +142,39 @@ import Testing
         #expect(try await rig.pipeline.retryPending() == RetryReport())
     }
 
+    @Test func retryCanBeLimitedToChosenEntries() async throws {
+        let rig = Rig(organizer: ScriptedOrganizer([
+            .failure(TestError("down")), .failure(TestError("down")),
+            .success([.sample(.todo, "second")]),
+        ]))
+        _ = try await rig.pipeline.process(.silence())
+        _ = try await rig.pipeline.process(.silence())
+
+        let report = try await rig.pipeline.retryPending(only: ["ID2"])
+
+        #expect(report.outcomes == [.stored(count: 1)])
+        #expect(await rig.store.calls.map(\.sourceID) == ["ID2"])
+        #expect(try #require(await rig.journal.entry("ID1")).stage == .transcribed)
+        #expect(try await rig.pipeline.pendingEntries().map(\.id) == ["ID1"])
+    }
+
+    @Test func retryReportsEachEntryAsSoonAsItIsProcessed() async throws {
+        let rig = Rig(organizer: ScriptedOrganizer([
+            .failure(TestError("down")), .failure(TestError("down")),
+            .success([.sample()]), .failure(TestError("still down")),
+        ]))
+        _ = try await rig.pipeline.process(.silence())
+        rig.clock.advance(by: 60)
+        _ = try await rig.pipeline.process(.silence())
+
+        let seen = Collected<String>()
+        _ = try await rig.pipeline.retryPending { id, outcome in
+            seen.add("\(id): \(outcome)")
+        }
+
+        #expect(seen.values == ["ID1: stored(count: 1)", "ID2: deferred(entryID: \"ID2\", message: \"still down\")"])
+    }
+
     @Test func retryLeavesAnEntryClaimedElsewhereAlone() async throws {
         let rig = Rig()
         // `begin` claims the entry, as another pipeline would while it works on it.
