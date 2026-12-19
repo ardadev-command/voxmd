@@ -5,8 +5,8 @@ it into clean Markdown files: **To-dos**, **Project Ideas** and **Tech Notes**.
 
 Targets macOS and Linux, written in Swift 6.
 
-> **Status:** early development. On macOS you can hold a hotkey, talk and get notes; on Linux you can turn a WAV file
-> into notes, and live recording is next. See the roadmap in [ARCHITECTURE.md](ARCHITECTURE.md).
+> **Status:** early development. On macOS and Linux you can hold a hotkey, talk and get notes, and turn a WAV file into
+> notes. See the roadmap in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Build and test
 
@@ -42,7 +42,7 @@ swift build --traits Whisper
 3. Point `[llm]` at any OpenAI-compatible server. The default is Ollama on `localhost`. If the server needs a key, export
    it in the variable named by `llm.api_key_env` (`VOXMD_API_KEY` by default).
 
-4. Check the setup, then start listening (macOS):
+4. Check the setup, then start listening:
 
    ```bash
    swift run --traits Whisper voxmd doctor
@@ -54,6 +54,28 @@ swift build --traits Whisper
    `voxmd service install`; macOS then asks for the permissions for the `voxmd` program itself (add it in System Settings if it does not), and a hosted LLM's key must
    be given to launchd with `launchctl setenv VOXMD_API_KEY <key>` because a login item does not see your shell.
    `voxmd service uninstall` removes it.
+
+   **Linux:** the default hotkey is **Right Alt** (`KEY_RIGHTALT`; `hotkey.key` also takes `KEY_F13` and the like, or
+   the macOS names such as `right_option`). voxmd reads the key from `/dev/input`, which works on X11 and Wayland alike
+   but needs your user in the `input` group:
+
+   ```bash
+   sudo usermod -aG input $USER    # then log out and in again
+   ```
+
+   `voxmd service install` writes a `systemd --user` unit and starts it. Put a hosted LLM's key in
+   `~/.config/voxmd/environment` (`VOXMD_API_KEY=...`, mode 600), because a service does not see your shell; look at
+   the log with `journalctl --user -u voxmd -f`. Notifications need `notify-send` (libnotify) and sounds
+   `canberra-gtk-play` (libcanberra); without them voxmd stays silent.
+
+   **No access to `/dev/input`** (or you prefer your desktop's own shortcuts)? The daemon still runs and listens on a
+   Unix socket, so bind these in your window manager, for example in Sway or Hyprland:
+
+   ```bash
+   voxmd record start     # on key press
+   voxmd record stop      # on key release
+   voxmd record toggle    # where only one event can be bound
+   ```
 
 5. Or turn an existing recording into notes:
 
@@ -89,7 +111,8 @@ swift build --traits Whisper
 | `VoxMDStore` | `MarkdownStore` (output files) and `FileJournal` (crash-safe recordings) |
 | `VoxMDConfig` | TOML configuration, validation, platform paths |
 | `VoxMDAudio` | Microphone capture with miniaudio (`CMiniaudio` is its C shim) |
-| `VoxMDPlatform` | Global hotkey, permission checks, sounds and notifications, LaunchAgent (macOS) |
+| `VoxMDPlatform` | Global hotkey (CGEventTap, evdev), control socket, permission checks, sounds and notifications, LaunchAgent and systemd unit |
+| `CInputShim` | The evdev `ioctl`s Swift cannot call (Linux only) |
 | `VoxMDWhisper` | Speech to text: whisper.cpp or a remote server |
 | `VoxMDLLM` | Note extraction with an OpenAI-compatible LLM |
 | `VoxMDHTTP` | HTTP transport shared by the two clients |

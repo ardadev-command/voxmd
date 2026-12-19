@@ -107,9 +107,9 @@ Dependency direction: `voxmd → {Config, Platform, Audio, Whisper, LLM, Store} 
 platform API; the whole outside world sits behind protocols, so Pipeline tests run against fake components.
 
 **Status:** everything needed to process an audio file exists (phases 0 and 1), and so does live recording on macOS
-(phase 2): `CMiniaudio`, `VoxMDAudio` and the macOS half of `VoxMDPlatform`. `CInputShim` and the Linux half of
-`VoxMDPlatform` arrive with phase 3. `VoxMDPlatform` already compiles on Linux; only the pure parts (`HotkeySpec`,
-`FeedbackPlan`, `LaunchAgent`) are in it there.
+(phase 2) and Linux (phase 3): `CMiniaudio`, `VoxMDAudio`, `CInputShim` and `VoxMDPlatform`, which holds the macOS half
+(`MacHotkeyMonitor`, `MacNotifier`, `LaunchAgent`), the Linux half (`EvdevHotkeyMonitor`, `LinuxNotifier`,
+`SystemdUnit`) and what both share (`ControlSocket`, `FeedbackPlan`).
 
 ### Core protocols (`VoxMDCore`)
 
@@ -202,15 +202,28 @@ Requirement: **hold a single key** (e.g. Right Option / F13 / Caps Lock). Press 
 **Linux — three layers**
 1. **evdev (default):** read `/dev/input/event*` (`struct input_event`; `EV_KEY` value 1 = press, 0 = release,
    2 = repeat). Works independently of X11/Wayland; the only requirement is that the user belongs to the `input`
-   group. Because `ioctl` macros cannot be imported into Swift, a small `CInputShim` C target is needed. Keyboard
-   devices are filtered with `EVIOCGBIT`, and inotify handles hot-plug.
+   group. Because `ioctl` macros cannot be imported into Swift, a small `CInputShim` C target is needed (its code is
+   empty on other platforms). A device counts as a keyboard for this purpose when `EVIOCGBIT` says it offers the
+   configured key, and inotify on `/dev/input` handles hot-plug (`IN_CREATE` for the node, `IN_ATTRIB` for the moment
+   udev makes it readable). One reading thread polls every device plus a wake pipe; the key counts as held while any
+   device holds it, and a device that vanishes while holding it counts as a release. The devices are only read, never
+   grabbed, so the key still reaches the desktop. `hotkey.key` takes `KEY_*` names (modifiers, `KEY_F1`–`KEY_F24`, a
+   few more), `keycode:<n>` for a raw code, and the macOS spellings (`right_option` is `KEY_RIGHTALT`, `right_command`
+   is `KEY_RIGHTMETA`), so one config serves both systems. `EvdevKey` is pure Swift and tested everywhere.
+   Without read access (or without a keyboard) `voxmd run` does not give up: it says why and keeps serving the
+   socket below, so a desktop shortcut can still drive it.
 2. **XDG GlobalShortcuts portal (optional, phase 4):** its `Activated` / `Deactivated` signals map exactly onto
    hold-to-talk and need no group membership. However, it exists only in the GNOME, KDE Plasma and Hyprland portal
    backends (not Sway or most wlroots compositors), and KDE has bug reports of `Deactivated` firing when an unrelated
    key is released — so it is not the default.
-3. **Compositor bindings:** `voxmd record start` / `voxmd record stop` forward the command to the daemon over a Unix
-   socket. Users can bind these to their window manager's shortcuts (e.g. `bindsym` in Sway or `bind` in Hyprland; if
-   press and release can be bound separately it behaves as hold-to-talk, otherwise as toggle).
+3. **Compositor bindings:** `voxmd record start` / `stop` / `toggle` / `status` forward the command to the daemon
+   over a Unix socket. Users can bind these to their window manager's shortcuts (e.g. `bindsym` in Sway or `bind` in
+   Hyprland; if press and release can be bound separately it behaves as hold-to-talk, otherwise as toggle). The
+   socket (macOS has it too) is `$XDG_RUNTIME_DIR/voxmd.sock`, else `<tmp>/voxmd-<uid>.sock`, or `control.socket_path`.
+   It is created with mode 0600, so only the user's own processes can connect, and the protocol is one command word in,
+   one `ok …` / `error …` line out. A second daemon is refused while the first answers; the leftover file of a dead one
+   is replaced; a file that is not a socket is never touched. A stop that comes over the socket never discards a short
+   recording (the user asked for exactly that one), unlike a key release shorter than `min_hold_ms`.
 
 Shared behaviour (Coordinator state machine): `idle → recording → idle`. Presses shorter than 300 ms are treated as
 accidental and discarded; recordings are cut automatically at an upper limit (default 120 s). Finished clips go to a
@@ -330,10 +343,10 @@ Commands (`swift-argument-parser`):
 
 | Command | Purpose |
 |---|---|
-| `voxmd run` | Daemon (foreground); listens for the hotkey, retries earlier recordings on start (macOS) |
-| `voxmd record start\|stop\|toggle` | External trigger over a socket |
+| `voxmd run` | Daemon (foreground); listens for the hotkey and the control socket, retries earlier recordings on start |
+| `voxmd record start\|stop\|toggle\|status` | External trigger over a socket |
 | `voxmd doctor` | Check config, hotkey, permissions, input devices, model file, LLM reachability, notes folder |
-| `voxmd service install\|uninstall\|status` | Manage the macOS LaunchAgent |
+| `voxmd service install\|uninstall\|status` | Manage the macOS LaunchAgent or the Linux `systemd --user` unit |
 | `voxmd models pull\|list` | Manage Whisper models |
 | `voxmd retry [--adopt <id>]` | Reprocess this machine's pending recordings, optionally taking over one from another machine |
 | `voxmd adopt-notes` | Rename the shared note files (`todos.md`) to this machine's `machine_name` files, once, on one machine |
@@ -341,13 +354,20 @@ Commands (`swift-argument-parser`):
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
 - **Service:** a `LaunchAgent` plist on macOS (`com.voxmd.agent`, in `~/Library/LaunchAgents`), a `systemd --user` unit
-  on Linux (phase 3). The plist restarts the daemon after a crash but not after a clean exit (`SIGINT` / `SIGTERM`
-  finish the recording in progress and the queue, then exit 0), and holds no environment: a launchd job does not see
-  the shell's variables, so a hosted LLM's key is given with `launchctl setenv`, never written to the plist. macOS
-  grants Input Monitoring and Microphone to the program, so the job asks for them for the `voxmd` binary itself.
+  on Linux (`voxmd.service`, in `$XDG_CONFIG_HOME/systemd/user`). Both restart the daemon after a crash but not after a
+  clean exit (`SIGINT` / `SIGTERM` finish the recording in progress and the queue, then exit 0), and hold no secrets: a
+  launchd job does not see the shell's variables, so a hosted LLM's key is given with `launchctl setenv`; the systemd
+  unit reads an optional `EnvironmentFile=-` next to the config (`environment`, `KEY=value` lines, mode 600). Neither
+  is written by voxmd. The unit quotes every `ExecStart` word and doubles `%` and `$`, which systemd would otherwise
+  expand, and sets `TimeoutStopSec=120` so a recording in progress can finish. macOS grants Input Monitoring and
+  Microphone to the program, so the job asks for them for the `voxmd` binary itself. The signal handlers' dispatch
+  sources must stay referenced for the whole run: an optimized build released them early and the daemon then ignored
+  `SIGTERM`, which `systemctl stop` showed as a 2-minute timeout.
 - **Feedback:** short sound cues for start/stop and a notification for the result, switched by `[feedback]`. A plain
   command-line binary has no bundle, so `UNUserNotificationCenter` is out of reach; macOS uses `afplay` and
-  `osascript` (text passed as an argument, never as script source). Linux gets `notify-send` / D-Bus in phase 3. A
+  `osascript` (text passed as an argument, never as script source). Linux uses `notify-send` (after `--`, so a note
+  starting with a dash is not read as an option) and `canberra-gtk-play` with freedesktop sound names, each looked up
+  in `PATH` when needed and skipped when absent. A
   menu-bar icon (`NSStatusItem`) comes in phase 4; the core does not depend on it.
 
 ---
@@ -386,6 +406,9 @@ temperature = 0.2
 sounds = true               # cues when recording starts, stops and for the result
 notifications = true        # a desktop notification with the result
 
+[control]
+socket_path = ""            # empty: $XDG_RUNTIME_DIR/voxmd.sock, or a per-user file in the temporary directory
+
 [output]
 root = "~/Documents/VoxMD"
 todos = "todos.md"
@@ -400,7 +423,7 @@ machine_name = ""           # set a different name on every machine that shares 
 ## 6. `Package.swift` sketch
 
 > Original sketch of the full manifest, kept to show the intended target graph. The checked-in `Package.swift` is the
-> source of truth (tools version, traits, linker settings); `CInputShim` is still to be added (phase 3).
+> source of truth (tools version, traits, linker settings); `CInputShim` has since been added (phase 3).
 
 ```swift
 // swift-tools-version: 6.0
@@ -464,7 +487,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 | **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
 | **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM then worked too, see the research notes) |
-| **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
+| **3 – Linux live** ✅ | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Linux (verified in a container with a virtual keyboard and on a Fedora VM under a real systemd, not on a desktop with a physical keyboard and microphone; see the research notes) |
 | **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
 
 ---
@@ -514,3 +537,11 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 - The LaunchAgent works: macOS attaches Input Monitoring to the `voxmd` binary itself, which has to be added by hand
   in System Settings (no prompt appeared for a launchd job); until then `voxmd run` exits with a usage error and
   launchd retries every 10 s. A recording made through the agent was filed as a to-do.
+- Phase 3 was checked without a desktop. A virtual keyboard made through `/dev/uinput` (a `docker run --privileged`
+  container; the tests skip themselves without it) feeds the evdev monitor press, release and auto-repeat events, a
+  second keyboard plugged in later, one unplugged while the key is held, and two keyboards holding the key together.
+  The built binary ran as `voxmd run` in a container (control socket, a second daemon refused, `doctor`, `SIGTERM`
+  exiting 0 and removing the socket) and, statically linked, as a systemd user service on a Fedora VM: install,
+  `systemd-analyze verify`, a path with spaces, restart after `SIGKILL`, and `systemctl stop` staying stopped. That run
+  found the `SIGTERM` bug described under Service. What it cannot show is a real keyboard on a Wayland or X11
+  desktop, a microphone, and `notify-send` / `canberra-gtk-play` (absent in both environments).
