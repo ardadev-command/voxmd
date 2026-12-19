@@ -463,7 +463,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 |---|---|---|
 | **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
-| **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM are still untried) |
+| **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM then worked too, see the research notes) |
 | **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
 | **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
 
@@ -507,5 +507,9 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   number of frames with a non-silent signal (phase 2).
 - A hands-on `voxmd run` with a real Right Option press worked end to end against local stand-in servers for
   transcription and the LLM, and `SIGTERM` ended the daemon cleanly after the recording had been filed.
-- **Not yet verified:** the model size (~0.6 GB); `voxmd run` with a real Whisper model and LLM; and which program
-  macOS asks for permissions when the LaunchAgent runs (assumed: the `voxmd` binary).
+- `voxmd run` also worked with the real `ggml-large-v3-turbo-q5_0` model (574 MB) and Ollama's `gemma4:e2b`:
+  four Turkish recordings were transcribed and filed. The small LLM dropped details from a longer recording
+  (times, tasks) and wrote English titles over Turkish text, so prompt tuning for small models is still open
+  (risk 4).
+- **Not yet verified:** which program macOS asks for permissions when the LaunchAgent runs (assumed: the `voxmd`
+  binary).
