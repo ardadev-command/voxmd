@@ -212,7 +212,7 @@ Requirement: **hold a single key** (e.g. Right Option / F13 / Caps Lock). Press 
    is `KEY_RIGHTMETA`), so one config serves both systems. `EvdevKey` is pure Swift and tested everywhere.
    Without read access (or without a keyboard) `voxmd run` does not give up: it says why and keeps serving the
    socket below, so a desktop shortcut can still drive it.
-2. **XDG GlobalShortcuts portal (optional, phase 4):** its `Activated` / `Deactivated` signals map exactly onto
+2. **XDG GlobalShortcuts portal (optional, not implemented yet):** its `Activated` / `Deactivated` signals map exactly onto
    hold-to-talk and need no group membership. However, it exists only in the GNOME, KDE Plasma and Hyprland portal
    backends (not Sway or most wlroots compositors), and KDE has bug reports of `Deactivated` firing when an unrelated
    key is released — so it is not the default.
@@ -522,7 +522,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
 | **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM then worked too, see the research notes) |
 | **3 – Linux live** ✅ (not hand-tested) | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Linux (verified in a container with a virtual keyboard and on a Fedora VM under a real systemd, not on a desktop with a physical keyboard and microphone; see the research notes) |
-| **4 – Polish** | VAD tuning ✅, menu-bar icon ✅, portal support, Keychain/libsecret ✅, `retry` UX ✅ | Ready for daily use |
+| **4 – Polish** (portal open) | VAD tuning ✅, menu-bar icon ✅, Keychain/libsecret ✅, `retry` UX ✅; **XDG GlobalShortcuts portal not started** | Ready for daily use |
 
 ---
 
@@ -585,3 +585,18 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   microphone through PulseAudio or PipeWire, `notify-send` / `canberra-gtk-play` output, desktop shortcuts bound to
   `voxmd record`, and the systemd unit on a full login session. Treat Linux live recording as unverified until a hands-on
   run is recorded here, as was done for macOS in phase 2.
+- **Phase 4 (everything except the portal) was checked as follows.** `retry --list` and `retry <id>` ran against a
+  throwaway notes folder and are covered by unit tests. The silence gate ran end to end with the real microphone: a
+  recording below the threshold was journaled, never sent to the (unreachable) server, and ended as an empty entry. The
+  VAD parameters are passed to whisper.cpp (the trait build compiles and its smoke tests pass) but were **not** tried
+  with a Silero model on real speech, so the defaults are whisper.cpp's, not tuned. The Keychain store was exercised
+  with a real round trip (`VOXMD_TEST_KEYCHAIN=1`) and through `voxmd secret set|status|delete`; the `secret-tool` path
+  is only tested against a fake runner, not against a real GNOME Keyring or KWallet. The menu-bar icon was watched on a
+  Mac: it appears, turns red while recording, shows the filing state and returns to idle, a click starts AppKit's menu
+  tracking, and `SIGTERM` still ends a release build with status 0. What was not seen is the menu's contents (screen
+  capture does not include another process's menu window) or a click on its items; they are plain `NSMenuItem`s with
+  target and action. The Linux build and the whole suite pass in a container, and the release binary ran there as
+  `voxmd run` with `SIGTERM` ending it with status 0.
+- Fixed on the way: with AsyncHTTPClient's macOS default, a refused connection was waited out for the whole request
+  timeout instead of failing, which left a recording "filing" for a minute or two when Ollama or the Whisper server
+  was down.
