@@ -12,21 +12,50 @@ struct VoxMD: AsyncParsableCommand {
         subcommands: [Run.self, Record.self, Doctor.self, Service.self, Transcribe.self, Retry.self, AdoptNotes.self, Secret.self, ConfigCommand.self]
     )
 
-    static func main() async {
+    /// Synchronous on purpose: the main thread has to belong to whoever runs the event loop. Swift's async `main`
+    /// would park it in a plain run loop, and AppKit cannot serve a menu-bar icon from there (see `ApplicationHost`).
+    /// The command itself runs in a task; the main thread only hosts the loop and never returns.
+    static func main() {
         LoggingSystem.bootstrap { label in
             var handler = StreamLogHandler.standardError(label: label)
             handler.logLevel = .error  // commands report failures themselves
             return handler
         }
+        let parsed: any ParsableCommand
         do {
-            var command = try parseAsRoot()
-            if var asynchronous = command as? any AsyncParsableCommand {
-                try await asynchronous.run()
-            } else {
-                try command.run()
-            }
+            parsed = try parseAsRoot()
         } catch {
             exit(withError: error)
+        }
+        let job = CommandJob(parsed)
+        Task {
+            do {
+                try await job.run()
+                Foundation.exit(0)
+            } catch {
+                exit(withError: error)
+            }
+        }
+        let showsMenuBar = parsed is Run
+        MainActor.assumeIsolated { ApplicationHost.run(showsMenuBar: showsMenuBar) }
+        dispatchMain()
+    }
+}
+
+/// A parsed command, moved into the task that runs it. `@unchecked Sendable`: the command is only touched by that task.
+private final class CommandJob: @unchecked Sendable {
+    private var command: any ParsableCommand
+
+    init(_ command: any ParsableCommand) {
+        self.command = command
+    }
+
+    func run() async throws {
+        if var asynchronous = command as? any AsyncParsableCommand {
+            try await asynchronous.run()
+            command = asynchronous
+        } else {
+            try command.run()
         }
     }
 }

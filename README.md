@@ -61,7 +61,8 @@ swift build --traits Whisper
    ```
 
    Hold **Right Option** (`hotkey.key`), talk, release. macOS asks for **Input Monitoring** and **Microphone**
-   permission for the app you start voxmd from (for example Terminal). To have it running from login on, use
+   permission for the app you start voxmd from (for example Terminal). A microphone icon appears in the menu bar
+   (red while recording; `feedback.menu_bar = false` hides it); its menu can start and stop a recording. To have it running from login on, use
    `voxmd service install`; macOS then asks for the permissions for the `voxmd` program itself (add it in System Settings if it does not), and a hosted LLM's key must
    be given to launchd with `launchctl setenv VOXMD_API_KEY <key>` because a login item does not see your shell (a key stored with `voxmd secret set` needs none of this).
    `voxmd service uninstall` removes it.

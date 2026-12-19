@@ -178,6 +178,7 @@ public enum ConfigLoader {
         [feedback]
         sounds = \(config.feedback.sounds)                      # short cues when recording starts, stops, and for the result
         notifications = \(config.feedback.notifications)               # a desktop notification with the result
+        menu_bar = \(config.feedback.menuBar)                      # macOS: a menu-bar icon with the recording state
 
         [control]
         # Where `voxmd record start|stop|toggle` reaches the daemon. Empty: $XDG_RUNTIME_DIR/voxmd.sock, or a per-user

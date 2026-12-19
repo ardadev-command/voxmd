@@ -179,15 +179,21 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         public var sounds: Bool = true
         /// A desktop notification with the result of each recording.
         public var notifications: Bool = true
+        /// A menu-bar icon showing whether voxmd is recording or filing notes. macOS only; ignored elsewhere.
+        public var menuBar: Bool = true
 
         public init() {}
 
-        enum CodingKeys: String, CodingKey { case sounds, notifications }
+        enum CodingKeys: String, CodingKey {
+            case sounds, notifications
+            case menuBar = "menu_bar"
+        }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             sounds = try c.value(.sounds, default: sounds)
             notifications = try c.value(.notifications, default: notifications)
+            menuBar = try c.value(.menuBar, default: menuBar)
         }
     }
 

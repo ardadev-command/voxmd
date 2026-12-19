@@ -12,6 +12,20 @@ public struct CoordinatorSettings: Sendable, Equatable {
     }
 }
 
+/// What the coordinator is busy with, for a status display.
+public struct CoordinatorActivity: Sendable, Equatable {
+    public var isRecording: Bool
+    /// Recordings that were stopped and have not finished processing yet.
+    public var queued: Int
+
+    public init(isRecording: Bool = false, queued: Int = 0) {
+        self.isRecording = isRecording
+        self.queued = queued
+    }
+
+    public var isIdle: Bool { !isRecording && queued == 0 }
+}
+
 /// Turns hotkey events into recordings and feeds them to the pipeline.
 ///
 /// States: `idle → recording → idle`. Finished recordings are handed to a serial worker, so a new
@@ -25,11 +39,13 @@ public actor Coordinator {
     private let now: @Sendable () -> TimeInterval
     private let queue: AsyncStream<AudioClip>.Continuation
 
-    private var recording = false
+    private var recording = false { didSet { publishActivity() } }
     private var recordingStartedAt: TimeInterval = 0
     private var recordingGeneration = 0
     private var timeoutTask: Task<Void, Never>?
-    private var queued = 0
+    private var queued = 0 { didSet { publishActivity() } }
+    private var watchers: [UUID: AsyncStream<CoordinatorActivity>.Continuation] = [:]
+    private var lastPublished = CoordinatorActivity()
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// - Parameter now: monotonic seconds; injectable so tests control the hold duration.
@@ -67,6 +83,29 @@ public actor Coordinator {
     }
 
     public var isRecording: Bool { recording }
+
+    /// The current activity, then one value for every change, until the consumer stops iterating.
+    public func activityUpdates() -> AsyncStream<CoordinatorActivity> {
+        let (stream, continuation) = AsyncStream.makeStream(of: CoordinatorActivity.self, bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        watchers[id] = continuation
+        continuation.yield(lastPublished)
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeWatcher(id) }
+        }
+        return stream
+    }
+
+    private func removeWatcher(_ id: UUID) {
+        watchers[id] = nil
+    }
+
+    private func publishActivity() {
+        let activity = CoordinatorActivity(isRecording: recording, queued: queued)
+        guard activity != lastPublished else { return }
+        lastPublished = activity
+        for watcher in watchers.values { watcher.yield(activity) }
+    }
 
     /// Consumes hotkey events until the stream ends.
     public func run(_ events: AsyncStream<HotkeyEvent>) async {

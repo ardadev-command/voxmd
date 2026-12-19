@@ -41,6 +41,8 @@ import Testing
         let quiet = try ConfigLoader.parse("[feedback]\nsounds = false")
         #expect(quiet.feedback.sounds == false)
         #expect(quiet.feedback.notifications == true)
+        #expect(quiet.feedback.menuBar == true)
+        #expect(try ConfigLoader.parse("[feedback]\nmenu_bar = false").feedback.menuBar == false)
     }
 
     @Test func vadAndSilenceSettingsHaveSensibleDefaultsAndCanBeTuned() throws {

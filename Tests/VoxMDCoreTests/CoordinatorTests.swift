@@ -98,6 +98,33 @@ func eventually(timeout: Duration = .seconds(3), _ condition: () async -> Bool) 
         }
     }
 
+    /// A watcher only needs the latest state, so a slow one may miss intermediate values; each step waits for the
+    /// state it expects instead of counting values.
+    @Test func activityUpdatesFollowRecordingAndProcessing() async {
+        let gate = GatedTranscriber()
+        let rig = Rig(transcriber: gate)
+        let seen = Collected<CoordinatorActivity>()
+        let stream = await rig.coordinator.activityUpdates()
+        let watcher = Task { for await activity in stream { seen.add(activity) } }
+
+        #expect(await eventually { seen.values.last == CoordinatorActivity() })
+        await rig.coordinator.handle(.pressed)
+        #expect(await eventually { seen.values.last == CoordinatorActivity(isRecording: true, queued: 0) })
+        rig.clock.advance(by: 1)
+        await rig.coordinator.handle(.released)
+        #expect(await eventually { seen.values.last == CoordinatorActivity(isRecording: false, queued: 1) })
+        await gate.open()
+        #expect(await eventually { seen.values.last == CoordinatorActivity() })
+        watcher.cancel()
+    }
+
+    @Test func aNewWatcherStartsFromTheCurrentActivity() async {
+        let rig = Rig()
+        await rig.coordinator.handle(.pressed)
+        var iterator = await rig.coordinator.activityUpdates().makeAsyncIterator()
+        #expect(await iterator.next() == CoordinatorActivity(isRecording: true, queued: 0))
+    }
+
     @Test func recordsAndProcessesAHeldKey() async {
         let rig = Rig()
         await rig.holdKey(for: 1)

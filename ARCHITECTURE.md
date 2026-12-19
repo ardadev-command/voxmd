@@ -383,8 +383,19 @@ Commands (`swift-argument-parser`):
   command-line binary has no bundle, so `UNUserNotificationCenter` is out of reach; macOS uses `afplay` and
   `osascript` (text passed as an argument, never as script source). Linux uses `notify-send` (after `--`, so a note
   starting with a dash is not read as an option) and `canberra-gtk-play` with freedesktop sound names, each looked up
-  in `PATH` when needed and skipped when absent. A
-  menu-bar icon (`NSStatusItem`) comes in phase 4; the core does not depend on it.
+  in `PATH` when needed and skipped when absent.
+- **Menu-bar icon (macOS, `feedback.menu_bar`, on by default):** an `NSStatusItem` shows whether voxmd is idle, recording
+  (red filled microphone) or filing notes (waveform), and its menu offers start/stop, the notes folder and quit (which
+  ends the daemon like `SIGTERM`: the recording in progress and the queue are finished first). It is a view only:
+  `Coordinator.activityUpdates()` publishes `(isRecording, queued)` and an `ObservingNotifier` passes the result of the
+  last recording along; `MenuBarStatus` turns that into text and icon and is tested without a desktop. The core does
+  not depend on it. Getting a click to open the menu cost an architectural detail: AppKit hands mouse events to
+  `NSApplication.run()` on the main thread, and neither Swift's async `main` (a plain run loop, nothing fetches the
+  events) nor `run()` started from inside a main-queue block (it starves the main queue, so signal handlers and
+  `@MainActor` hops stop) works. `VoxMD.main()` is therefore synchronous: the command runs in a task while
+  `ApplicationHost` keeps the main thread, running `NSApplication.run()` for `voxmd run` and `dispatchMain()` for
+  everything else. The icon is created before that loop starts, and later updates go through the main queue instead
+  of awaiting the main actor.
 
 ---
 
@@ -511,7 +522,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
 | **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM then worked too, see the research notes) |
 | **3 – Linux live** ✅ (not hand-tested) | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Linux (verified in a container with a virtual keyboard and on a Fedora VM under a real systemd, not on a desktop with a physical keyboard and microphone; see the research notes) |
-| **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
+| **4 – Polish** | VAD tuning ✅, menu-bar icon ✅, portal support, Keychain/libsecret ✅, `retry` UX ✅ | Ready for daily use |
 
 ---
 
