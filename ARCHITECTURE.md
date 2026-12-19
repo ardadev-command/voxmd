@@ -106,8 +106,10 @@ voxmd/
 Dependency direction: `voxmd → {Config, Platform, Audio, Whisper, LLM, Store} → Core`. `Core` knows no C library and no
 platform API; the whole outside world sits behind protocols, so Pipeline tests run against fake components.
 
-**Status:** everything needed to process an audio file exists (phases 0 and 1). `CMiniaudio`, `CInputShim`,
-`VoxMDAudio` and `VoxMDPlatform` arrive with live recording in phases 2 and 3.
+**Status:** everything needed to process an audio file exists (phases 0 and 1), and so does live recording on macOS
+(phase 2): `CMiniaudio`, `VoxMDAudio` and the macOS half of `VoxMDPlatform`. `CInputShim` and the Linux half of
+`VoxMDPlatform` arrive with phase 3. `VoxMDPlatform` already compiles on Linux; only the pure parts (`HotkeySpec`,
+`FeedbackPlan`, `LaunchAgent`) are in it there.
 
 ### Core protocols (`VoxMDCore`)
 
@@ -187,7 +189,11 @@ Requirement: **hold a single key** (e.g. Right Option / F13 / Caps Lock). Press 
 
 **macOS — `CGEventTap`** (ApplicationServices, no third-party dependency)
 - Modifier-only keys are observed through `flagsChanged`, regular keys through `keyDown` / `keyUp`. Auto-repeated
-  `keyDown` events are ignored.
+  `keyDown` events are ignored. The left and right twin of a modifier are told apart by the device-specific bit of
+  the event flags (`right_option` is bit `0x40`). Names: `left|right_` + `shift|control|option|command`, `fn`,
+  `f1`–`f20`, `keycode:<n>`. Caps Lock is not offered: it reports a toggle, not press and release.
+- The tap is `listenOnly`: it never alters or swallows keystrokes and needs only Input Monitoring. When macOS
+  disables a tap (a slow callback) it is re-enabled and the key counts as released.
 - Permissions: **Input Monitoring** and **Microphone**. First launch guides the user; `voxmd doctor` checks them.
 - The tap runs on its own thread with a `CFRunLoop`; events are bridged into an `AsyncStream`.
 - Fallback that needs no permission: Carbon `RegisterEventHotKey` reports press and release but cannot bind a
@@ -211,12 +217,14 @@ accidental and discarded; recordings are cut automatically at an upper limit (de
 serial worker, so a new recording can start while earlier ones are still being processed; they are handled in order.
 
 ### 4.2 Audio capture — miniaudio
-- A single `miniaudio.h`, compiled in the `CMiniaudio` C target; the backend is chosen automatically (macOS:
-  CoreAudio; Linux: PulseAudio / PipeWire-pulse / ALSA).
+- A single `miniaudio.h` (v0.11.24, MIT-0, vendored in `Sources/CMiniaudio`), compiled in the `CMiniaudio` C target;
+  the backend is chosen automatically (macOS: CoreAudio; Linux: PulseAudio / PipeWire-pulse / ALSA).
 - The device is opened directly as **16 kHz, mono, f32** (miniaudio resamples), so no extra conversion is needed for
   Whisper.
-- No Swift is called inside the audio callback. The C shim writes into a lock-free ring buffer that Swift drains on
-  `stop()`. Memory stays small (120 s ≈ 7.7 MB).
+- No Swift is called inside the audio callback. It only copies samples into a buffer allocated for the longest
+  allowed recording (`max_record_seconds` + 5 s, 120 s ≈ 7.7 MB). Because the device is closed before the buffer is
+  read, no ring buffer or lock is needed; audio past the end of the buffer is dropped. `audio.device` selects an
+  input by name (case-insensitive); `voxmd doctor` lists them.
 - A 150–250 ms **pre-roll** could be achieved by keeping the device warm; the first version opens and closes the
   device on every press (simple, and the OS microphone indicator stays honest).
 
@@ -322,19 +330,25 @@ Commands (`swift-argument-parser`):
 
 | Command | Purpose |
 |---|---|
-| `voxmd run` | Daemon (foreground); listens for the hotkey |
+| `voxmd run` | Daemon (foreground); listens for the hotkey, retries earlier recordings on start (macOS) |
 | `voxmd record start\|stop\|toggle` | External trigger over a socket |
-| `voxmd doctor` | Check permissions, microphone, model file, LLM reachability, hotkey device |
+| `voxmd doctor` | Check config, hotkey, permissions, input devices, model file, LLM reachability, notes folder |
+| `voxmd service install\|uninstall\|status` | Manage the macOS LaunchAgent |
 | `voxmd models pull\|list` | Manage Whisper models |
 | `voxmd retry [--adopt <id>]` | Reprocess this machine's pending recordings, optionally taking over one from another machine |
 | `voxmd adopt-notes` | Rename the shared note files (`todos.md`) to this machine's `machine_name` files, once, on one machine |
 | `voxmd config init\|path\|check` | Create, locate and validate the TOML config |
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
-- **Service:** a `LaunchAgent` plist on macOS, a `systemd --user` unit on Linux (`voxmd service install`).
-- **Feedback:** short sound cues for start/stop and a notification for the result (macOS
-  `UNUserNotificationCenter`, Linux `notify-send` / D-Bus). A menu-bar icon (`NSStatusItem`) comes in phase 4; the
-  core does not depend on it.
+- **Service:** a `LaunchAgent` plist on macOS (`com.voxmd.agent`, in `~/Library/LaunchAgents`), a `systemd --user` unit
+  on Linux (phase 3). The plist restarts the daemon after a crash but not after a clean exit (`SIGINT` / `SIGTERM`
+  finish the recording in progress and the queue, then exit 0), and holds no environment: a launchd job does not see
+  the shell's variables, so a hosted LLM's key is given with `launchctl setenv`, never written to the plist. macOS
+  grants Input Monitoring and Microphone to the program, so the job asks for them for the `voxmd` binary itself.
+- **Feedback:** short sound cues for start/stop and a notification for the result, switched by `[feedback]`. A plain
+  command-line binary has no bundle, so `UNUserNotificationCenter` is out of reach; macOS uses `afplay` and
+  `osascript` (text passed as an argument, never as script source). Linux gets `notify-send` / D-Bus in phase 3. A
+  menu-bar icon (`NSStatusItem`) comes in phase 4; the core does not depend on it.
 
 ---
 
@@ -368,6 +382,10 @@ model = "qwen3:8b"
 api_key_env = "VOXMD_API_KEY"
 temperature = 0.2
 
+[feedback]
+sounds = true               # cues when recording starts, stops and for the result
+notifications = true        # a desktop notification with the result
+
 [output]
 root = "~/Documents/VoxMD"
 todos = "todos.md"
@@ -382,8 +400,7 @@ machine_name = ""           # set a different name on every machine that shares 
 ## 6. `Package.swift` sketch
 
 > Original sketch of the full manifest, kept to show the intended target graph. The checked-in `Package.swift` is the
-> source of truth (tools version, traits, linker settings); `CMiniaudio`, `CInputShim`, `VoxMDAudio` and `VoxMDPlatform`
-> are still to be added.
+> source of truth (tools version, traits, linker settings); `CInputShim` is still to be added (phase 3).
 
 ```swift
 // swift-tools-version: 6.0
@@ -446,7 +463,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 |---|---|---|
 | **0 – Skeleton** ✅ | Package.swift, `Core` protocols, Pipeline + Coordinator with fakes, Markdown store + file journal, TOML config, `voxmd config` | `swift test` green on macOS; Linux covered by the CI workflow (not yet run) |
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
-| **2 – macOS live** | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent | Hold Right Option → note appears within moments |
+| **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (microphone capture verified on hardware; the hotkey → note path is covered by fakes and still wants a hands-on run with a real model and LLM) |
 | **3 – Linux live** | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Ubuntu |
 | **4 – Polish** | VAD tuning, menu-bar icon, portal support, Keychain/libsecret, `retry` UX | Ready for daily use |
 
@@ -486,5 +503,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   versions); to be re-verified with the target Swift version in phase 1.
 - Latest tags seen when the skeleton was created: swift-argument-parser 1.8.2, swift-log 1.18.0, TOMLKit 0.6.0,
   AsyncHTTPClient 1.37.1. The manifest pins lower bounds; `Package.resolved` is committed.
-- **Not yet verified:** the model size (~0.6 GB) and miniaudio's 16 kHz mono f32 resampling behaviour; both are
-  checked in phase 1–2.
+- miniaudio opened the built-in microphone of an Apple-silicon Mac as 16 kHz mono f32 and delivered the expected
+  number of frames with a non-silent signal (phase 2).
+- **Not yet verified:** the model size (~0.6 GB); a hands-on `voxmd run` with a real key press, model and LLM; and
+  which program macOS asks for permissions when the LaunchAgent runs (assumed: the `voxmd` binary).

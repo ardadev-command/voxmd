@@ -5,8 +5,8 @@ it into clean Markdown files: **To-dos**, **Project Ideas** and **Tech Notes**.
 
 Targets macOS and Linux, written in Swift 6.
 
-> **Status:** early development. You can already turn a WAV file into notes. Live recording with a hotkey is next; see
-> the roadmap in [ARCHITECTURE.md](ARCHITECTURE.md).
+> **Status:** early development. On macOS you can hold a hotkey, talk and get notes; on Linux you can turn a WAV file
+> into notes, and live recording is next. See the roadmap in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Build and test
 
@@ -42,7 +42,20 @@ swift build --traits Whisper
 3. Point `[llm]` at any OpenAI-compatible server. The default is Ollama on `localhost`. If the server needs a key, export
    it in the variable named by `llm.api_key_env` (`VOXMD_API_KEY` by default).
 
-4. Turn a recording into notes:
+4. Check the setup, then start listening (macOS):
+
+   ```bash
+   swift run --traits Whisper voxmd doctor
+   swift run --traits Whisper voxmd run
+   ```
+
+   Hold **Right Option** (`hotkey.key`), talk, release. macOS asks for **Input Monitoring** and **Microphone**
+   permission for the app you start voxmd from (for example Terminal). To have it running from login on, use
+   `voxmd service install`; macOS then asks for the permissions for the `voxmd` program itself (add it in System Settings if it does not), and a hosted LLM's key must
+   be given to launchd with `launchctl setenv VOXMD_API_KEY <key>` because a login item does not see your shell.
+   `voxmd service uninstall` removes it.
+
+5. Or turn an existing recording into notes:
 
    ```bash
    swift run --traits Whisper voxmd transcribe memo.wav
@@ -75,6 +88,8 @@ swift build --traits Whisper
 | `VoxMDCore` | Domain models, ports (protocols), `Pipeline`, `Coordinator` |
 | `VoxMDStore` | `MarkdownStore` (output files) and `FileJournal` (crash-safe recordings) |
 | `VoxMDConfig` | TOML configuration, validation, platform paths |
+| `VoxMDAudio` | Microphone capture with miniaudio (`CMiniaudio` is its C shim) |
+| `VoxMDPlatform` | Global hotkey, permission checks, sounds and notifications, LaunchAgent (macOS) |
 | `VoxMDWhisper` | Speech to text: whisper.cpp or a remote server |
 | `VoxMDLLM` | Note extraction with an OpenAI-compatible LLM |
 | `VoxMDHTTP` | HTTP transport shared by the two clients |
