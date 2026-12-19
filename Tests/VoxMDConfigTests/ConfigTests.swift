@@ -77,6 +77,15 @@ import Testing
         }
     }
 
+    @Test func secretNamesAreOptionalAndChecked() throws {
+        #expect(VoxMDConfig.default.llm.apiKeySecret.isEmpty && VoxMDConfig.default.whisper.remoteApiKeySecret.isEmpty)
+        let config = try ConfigLoader.parse("[llm]\napi_key_secret = \"llm-key.1\"\n[whisper]\nremote_api_key_secret = \"stt\"")
+        #expect(config.llm.apiKeySecret == "llm-key.1")
+        #expect(config.whisper.remoteApiKeySecret == "stt")
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse("[llm]\napi_key_secret = \"a b\"") }
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse("[whisper]\nremote_api_key_secret = \"x;y\"") }
+    }
+
     @Test func exampleFileMatchesTheDefaults() throws {
         #expect(try ConfigLoader.parse(ConfigLoader.exampleTOML()) == .default)
     }

@@ -100,6 +100,9 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         public var remoteBaseURL: String = "http://localhost:8080/v1"
         public var remoteModel: String = "whisper-1"
         public var remoteApiKeyEnv: String = "VOXMD_STT_API_KEY"
+        /// Name of a secret in the Keychain / Secret Service (`voxmd secret set <name>`), used when the
+        /// environment variable is not set. Empty: no stored secret.
+        public var remoteApiKeySecret: String = ""
 
         public init() {}
 
@@ -116,6 +119,7 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             case remoteBaseURL = "remote_base_url"
             case remoteModel = "remote_model"
             case remoteApiKeyEnv = "remote_api_key_env"
+            case remoteApiKeySecret = "remote_api_key_secret"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -133,6 +137,7 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             remoteBaseURL = try c.value(.remoteBaseURL, default: remoteBaseURL)
             remoteModel = try c.value(.remoteModel, default: remoteModel)
             remoteApiKeyEnv = try c.value(.remoteApiKeyEnv, default: remoteApiKeyEnv)
+            remoteApiKeySecret = try c.value(.remoteApiKeySecret, default: remoteApiKeySecret)
         }
     }
 
@@ -141,6 +146,9 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         public var model: String = "qwen3:8b"
         /// Name of the environment variable holding the API key; the key itself is never stored here.
         public var apiKeyEnv: String = "VOXMD_API_KEY"
+        /// Name of a secret in the Keychain / Secret Service (`voxmd secret set <name>`), used when the
+        /// environment variable is not set. Empty: no stored secret.
+        public var apiKeySecret: String = ""
         public var temperature: Double = 0.2
         public var timeoutSeconds: Int = 60
 
@@ -150,6 +158,7 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             case baseURL = "base_url"
             case model
             case apiKeyEnv = "api_key_env"
+            case apiKeySecret = "api_key_secret"
             case temperature
             case timeoutSeconds = "timeout_seconds"
         }
@@ -159,6 +168,7 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             baseURL = try c.value(.baseURL, default: baseURL)
             model = try c.value(.model, default: model)
             apiKeyEnv = try c.value(.apiKeyEnv, default: apiKeyEnv)
+            apiKeySecret = try c.value(.apiKeySecret, default: apiKeySecret)
             temperature = try c.flexibleDouble(.temperature, default: temperature)
             timeoutSeconds = try c.value(.timeoutSeconds, default: timeoutSeconds)
         }

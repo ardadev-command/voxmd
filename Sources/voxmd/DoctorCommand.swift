@@ -135,13 +135,23 @@ struct Doctor: AsyncParsableCommand {
 
         let (llmLevel, llmMessage) = await checkReachable(config.llm.baseURL, name: "LLM server")
         report(llmLevel, llmMessage)
-        if ProcessInfo.processInfo.environment[config.llm.apiKeyEnv] == nil {
+        if !config.llm.apiKeySecret.isEmpty, ProcessInfo.processInfo.environment[config.llm.apiKeyEnv]?.isEmpty != false {
+            do {
+                if try PlatformSecretStore.current().secret(named: config.llm.apiKeySecret) != nil {
+                    report(.ok, "LLM API key: stored secret \"\(config.llm.apiKeySecret)\" found")
+                } else {
+                    report(.warning, "LLM API key: no secret named \"\(config.llm.apiKeySecret)\" is stored. Fine for a local server; otherwise run `voxmd secret set \(config.llm.apiKeySecret)`.")
+                }
+            } catch {
+                report(.warning, "LLM API key: could not read the secret \"\(config.llm.apiKeySecret)\": \(error)")
+            }
+        } else if ProcessInfo.processInfo.environment[config.llm.apiKeyEnv] == nil {
             #if os(macOS)
             let serviceAdvice = "a launchd job needs `launchctl setenv \(config.llm.apiKeyEnv) <key>`"
             #else
             let serviceAdvice = "a systemd service reads it from \(ConfigPaths.configFile().deletingLastPathComponent().appendingPathComponent("environment").path)"
             #endif
-            report(.warning, "\(config.llm.apiKeyEnv) is not set in this shell. Fine for a local server; hosted ones need it, and \(serviceAdvice).")
+            report(.warning, "\(config.llm.apiKeyEnv) is not set in this shell. Fine for a local server; hosted ones need it, and \(serviceAdvice). Or keep it in the system's secret store: `voxmd secret set <name>` and llm.api_key_secret.")
         }
 
         let root = ConfigPaths.expand(config.output.root)

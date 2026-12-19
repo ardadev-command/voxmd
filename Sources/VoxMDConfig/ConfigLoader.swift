@@ -83,6 +83,10 @@ public enum ConfigLoader {
                 problems.append("whisper.remote_model must not be empty")
             }
         }
+        for (key, name) in [("llm.api_key_secret", config.llm.apiKeySecret), ("whisper.remote_api_key_secret", config.whisper.remoteApiKeySecret)]
+        where !name.isEmpty && !isSecretName(name) {
+            problems.append("\(key) may only contain letters, digits, \".\", \"_\" and \"-\", up to 64 characters")
+        }
         if config.llm.model.trimmingCharacters(in: .whitespaces).isEmpty {
             problems.append("llm.model must not be empty")
         }
@@ -111,6 +115,12 @@ public enum ConfigLoader {
         }
 
         if !problems.isEmpty { throw ConfigError.invalid(problems) }
+    }
+
+    /// Keep in step with `SecretName.isValid` in VoxMDPlatform, which guards the stores themselves.
+    private static func isSecretName(_ name: String) -> Bool {
+        (1...64).contains(name.utf8.count)
+            && name.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2E || $0 == 0x5F || $0 == 0x2D }
     }
 
     private static func isHTTPURL(_ text: String) -> Bool {
@@ -153,11 +163,15 @@ public enum ConfigLoader {
         remote_base_url = \(quoted(config.whisper.remoteBaseURL))
         remote_model = \(quoted(config.whisper.remoteModel))
         remote_api_key_env = \(quoted(config.whisper.remoteApiKeyEnv))
+        remote_api_key_secret = \(quoted(config.whisper.remoteApiKeySecret))   # or a stored secret: voxmd secret set <name>
 
         [llm]
         base_url = \(quoted(config.llm.baseURL))   # any OpenAI-compatible endpoint
         model = \(quoted(config.llm.model))
         api_key_env = \(quoted(config.llm.apiKeyEnv))               # name of the environment variable holding the key
+        # Or keep the key in the Keychain (macOS) / Secret Service (Linux): `voxmd secret set <name>`, then put that
+        # name here. The environment variable wins when both are set.
+        api_key_secret = \(quoted(config.llm.apiKeySecret))
         temperature = \(config.llm.temperature)
         timeout_seconds = \(config.llm.timeoutSeconds)
 

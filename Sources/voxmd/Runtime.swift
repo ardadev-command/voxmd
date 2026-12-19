@@ -2,6 +2,7 @@ import Foundation
 import VoxMDConfig
 import VoxMDCore
 import VoxMDLLM
+import VoxMDPlatform
 import VoxMDStore
 import VoxMDWhisper
 
@@ -20,7 +21,16 @@ struct Runtime {
     private let keepAudioDays: Int
     private let whisper: WhisperTranscriber?
 
-    init(config: VoxMDConfig, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(
+        config: VoxMDConfig,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        secrets: any SecretStore = PlatformSecretStore.current()
+    ) {
+        func key(env: String, secret: String) -> String? {
+            SecretResolver.resolve(environmentVariable: env, secretName: secret, environment: environment, store: secrets) {
+                printError("warning: \($0)")
+            }
+        }
         let layout = MarkdownLayout(
             root: ConfigPaths.expand(config.output.root),
             todos: .init(fileName: config.output.todos, heading: config.output.todosHeading),
@@ -50,14 +60,14 @@ struct Runtime {
             transcriber = RemoteTranscriber(settings: .init(
                 baseURL: config.whisper.remoteBaseURL,
                 model: config.whisper.remoteModel,
-                apiKey: environment[config.whisper.remoteApiKeyEnv]
+                apiKey: key(env: config.whisper.remoteApiKeyEnv, secret: config.whisper.remoteApiKeySecret)
             ))
         }
 
         let organizer = OpenAICompatibleOrganizer(settings: .init(
             baseURL: config.llm.baseURL,
             model: config.llm.model,
-            apiKey: environment[config.llm.apiKeyEnv],
+            apiKey: key(env: config.llm.apiKeyEnv, secret: config.llm.apiKeySecret),
             temperature: config.llm.temperature,
             timeoutSeconds: config.llm.timeoutSeconds
         ))

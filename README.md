@@ -44,7 +44,14 @@ swift build --traits Whisper
      `/audio/transcriptions` endpoint. The recording is uploaded to that server.
 
 3. Point `[llm]` at any OpenAI-compatible server. The default is Ollama on `localhost`. If the server needs a key, export
-   it in the variable named by `llm.api_key_env` (`VOXMD_API_KEY` by default).
+   it in the variable named by `llm.api_key_env` (`VOXMD_API_KEY` by default), or keep it in the Keychain (macOS) or the
+   Secret Service (Linux, needs `secret-tool` from libsecret) so that no service setup is needed:
+
+   ```bash
+   voxmd secret set llm        # asks for the key without showing it
+   ```
+
+   and set `llm.api_key_secret = "llm"` in the config. The environment variable wins when both exist.
 
 4. Check the setup, then start listening:
 
@@ -56,7 +63,7 @@ swift build --traits Whisper
    Hold **Right Option** (`hotkey.key`), talk, release. macOS asks for **Input Monitoring** and **Microphone**
    permission for the app you start voxmd from (for example Terminal). To have it running from login on, use
    `voxmd service install`; macOS then asks for the permissions for the `voxmd` program itself (add it in System Settings if it does not), and a hosted LLM's key must
-   be given to launchd with `launchctl setenv VOXMD_API_KEY <key>` because a login item does not see your shell.
+   be given to launchd with `launchctl setenv VOXMD_API_KEY <key>` because a login item does not see your shell (a key stored with `voxmd secret set` needs none of this).
    `voxmd service uninstall` removes it.
 
    **Linux** (not hand-tested on a real desktop yet): the default hotkey is **Right Alt** (`KEY_RIGHTALT`; `hotkey.key` also takes `KEY_F13` and the like, or
@@ -68,7 +75,7 @@ swift build --traits Whisper
    ```
 
    `voxmd service install` writes a `systemd --user` unit and starts it. Put a hosted LLM's key in
-   `~/.config/voxmd/environment` (`VOXMD_API_KEY=...`, mode 600), because a service does not see your shell; look at
+   `~/.config/voxmd/environment` (`VOXMD_API_KEY=...`, mode 600), because a service does not see your shell (or store it with `voxmd secret set`); look at
    the log with `journalctl --user -u voxmd -f`. Notifications need `notify-send` (libnotify) and sounds
    `canberra-gtk-play` (libcanberra); without them voxmd stays silent.
 

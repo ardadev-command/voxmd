@@ -287,8 +287,16 @@ serial worker, so a new recording can start while earlier ones are still being p
   `items: []` for empty or meaningless transcripts.
 - **Privacy:** if `base_url` is local (Ollama / LM Studio / llama.cpp), no data leaves the machine; if it is remote,
   only **text** is sent — never audio. `doctor` states this explicitly.
-- The API key is never stored in plain config; it is read from the environment variable named by `api_key_env`
-  (Keychain / libsecret support in phase 4).
+- The API key is never stored in the config. It is read from the environment variable named by `api_key_env`, and
+  when that is unset from a **secret store**: the login Keychain on macOS (Security framework, `service = voxmd`,
+  `account = <name>`) or the Secret Service on Linux through `secret-tool` (attributes `service = voxmd`,
+  `name = <name>`). The config only holds the secret's *name* (`llm.api_key_secret`,
+  `whisper.remote_api_key_secret`); `voxmd secret set|delete|status <name>` manages the value, which is read from a
+  hidden prompt or a pipe and travels to `secret-tool` through stdin, never through an argument list that `ps` shows.
+  The store is only asked when a name is configured and the variable is empty, so nobody who does not opt in sees a
+  Keychain prompt. A store that fails (locked keyring, no `secret-tool`) is a warning, not a reason to stop recording.
+  macOS ties a keychain item to the program that created it, so a rebuilt, differently signed `voxmd` can be asked for
+  permission once; a stored key also reaches the LaunchAgent without `launchctl setenv`.
 
 ### 4.5 Markdown store
 Default root: `~/Documents/VoxMD/` (configurable).
@@ -357,6 +365,7 @@ Commands (`swift-argument-parser`):
 | `voxmd models pull\|list` | Manage Whisper models |
 | `voxmd retry [--list] [<id>…] [--adopt <id>]` | Reprocess this machine's pending recordings (all, or only the named ones; `--list` shows what waits and why), optionally taking over one from another machine |
 | `voxmd adopt-notes` | Rename the shared note files (`todos.md`) to this machine's `machine_name` files, once, on one machine |
+| `voxmd secret set\|delete\|status <name>` | Keep an API key in the Keychain / Secret Service; the config refers to it by name |
 | `voxmd config init\|path\|check` | Create, locate and validate the TOML config |
 | `voxmd transcribe <wav>` | Run on a file (debugging / testing) |
 
@@ -407,11 +416,13 @@ initial_prompt = "Swift, SwiftPM, Kubernetes, Whisper, Markdown"
 remote_base_url = "http://localhost:8080/v1"   # used when backend = "remote"
 remote_model = "whisper-1"
 remote_api_key_env = "VOXMD_STT_API_KEY"
+remote_api_key_secret = ""  # or the name of a stored secret (voxmd secret set <name>)
 
 [llm]
 base_url = "http://localhost:11434/v1"   # Ollama; for OpenAI use https://api.openai.com/v1
 model = "qwen3:8b"
 api_key_env = "VOXMD_API_KEY"
+api_key_secret = ""         # or the name of a stored secret (voxmd secret set <name>); the variable wins
 temperature = 0.2
 
 [feedback]

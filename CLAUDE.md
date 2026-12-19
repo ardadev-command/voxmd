@@ -47,7 +47,7 @@ docker run --rm -v "$PWD":/src:ro swift:6.2 bash -c 'mkdir /work && cd /src && t
 - `Sources/VoxMDHTTP` — HTTP transport protocol and its AsyncHTTPClient implementation. Fake it in tests.
 - `Sources/VoxMDLLM` — `Organizer` for OpenAI-compatible chat completions: prompt, output-mode fallback, reply parsing.
 - `Sources/CInputShim` — the evdev `ioctl`s Swift cannot call (Linux; empty C elsewhere).
-- `Sources/VoxMDPlatform` — hotkey (CGEventTap / evdev), control socket, notifier, LaunchAgent / systemd unit.
+- `Sources/VoxMDPlatform` — hotkey (CGEventTap / evdev), control socket, notifier, secret store, LaunchAgent / systemd unit.
 - `Sources/VoxMDWhisper` — `Transcriber` implementations: in-process whisper.cpp (`CWhisper`) and a remote server.
 - `Vendor/whisper.cpp` — pinned submodule. Do not edit; `Vendor/build/` is generated.
 - `Sources/voxmd` — CLI entry point and the only place where concrete implementations are wired together.
@@ -66,7 +66,9 @@ These are the properties the design exists to guarantee. Keep them true and keep
 4. **A bad LLM response is a failure, not an empty result.** Only an explicit `"items": []` means "nothing to store";
    anything unparsable must throw so the entry stays pending.
 5. **`VoxMDCore` knows no C library, network client or platform API.** The outside world sits behind a protocol.
-6. **Secrets are read from environment variables** named in the config. Never store, log or commit API keys.
+6. **Secrets never live in the config file.** They come from environment variables named in the config, or from the
+   system secret store (Keychain / Secret Service) under a name the config holds. Never store, log, print or commit API
+   keys, and never pass one in a command's argument list.
 
 ## Conventions
 
