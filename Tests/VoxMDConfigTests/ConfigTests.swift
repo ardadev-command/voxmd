@@ -63,6 +63,13 @@ import Testing
         }
     }
 
+    @Test func theControlSocketDefaultsToTheAutomaticLocation() throws {
+        #expect(VoxMDConfig.default.control.socketPath == "")
+        #expect(try ConfigLoader.parse("[control]\nsocket_path = \"/run/user/1000/v.sock\"").control.socketPath == "/run/user/1000/v.sock")
+        #expect(try ConfigLoader.parse("[control]\nsocket_path = \"~/v.sock\"").control.socketPath == "~/v.sock")
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse("[control]\nsocket_path = \"relative/v.sock\"") }
+    }
+
     @Test func acceptsAnIntegerForTheTemperature() throws {
         #expect(try ConfigLoader.parse("[llm]\ntemperature = 1").llm.temperature == 1.0)
         #expect(try ConfigLoader.parse("[llm]\ntemperature = 0").llm.temperature == 0.0)

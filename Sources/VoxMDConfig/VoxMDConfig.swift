@@ -8,12 +8,13 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
     public var llm = LLM()
     public var output = Output()
     public var feedback = Feedback()
+    public var control = Control()
 
     public init() {}
 
     public static let `default` = VoxMDConfig()
 
-    enum CodingKeys: String, CodingKey { case hotkey, audio, whisper, llm, output, feedback }
+    enum CodingKeys: String, CodingKey { case hotkey, audio, whisper, llm, output, feedback, control }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -23,12 +24,13 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
         llm = try c.value(.llm, default: LLM())
         output = try c.value(.output, default: Output())
         feedback = try c.value(.feedback, default: Feedback())
+        control = try c.value(.control, default: Control())
     }
 
     // MARK: - Sections
 
     public struct Hotkey: Codable, Sendable, Equatable {
-        /// macOS: `right_option`, `f13`, ... Linux: evdev names such as `KEY_RIGHTALT`.
+        /// macOS: `right_option`, `f13`, ... Linux: evdev names such as `KEY_RIGHTALT` (the macOS names work too).
         public var key: String = Platform.current.defaultHotkey
         public var minHoldMs: Int = 300
         public var maxRecordSeconds: Int = 120
@@ -151,6 +153,21 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             sounds = try c.value(.sounds, default: sounds)
             notifications = try c.value(.notifications, default: notifications)
+        }
+    }
+
+    public struct Control: Codable, Sendable, Equatable {
+        /// Unix socket `voxmd record start|stop|toggle` talks to. Empty: `$XDG_RUNTIME_DIR/voxmd.sock`, or a
+        /// per-user file in the temporary directory.
+        public var socketPath: String = ""
+
+        public init() {}
+
+        enum CodingKeys: String, CodingKey { case socketPath = "socket_path" }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            socketPath = try c.value(.socketPath, default: socketPath)
         }
     }
 

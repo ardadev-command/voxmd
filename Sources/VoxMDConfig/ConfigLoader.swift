@@ -83,6 +83,10 @@ public enum ConfigLoader {
         if config.llm.timeoutSeconds <= 0 {
             problems.append("llm.timeout_seconds must be greater than 0")
         }
+        let socket = config.control.socketPath
+        if !socket.isEmpty, !socket.hasPrefix("/"), !socket.hasPrefix("~/") {
+            problems.append("control.socket_path must be an absolute path (or start with ~/), or empty")
+        }
         let files = [config.output.todos, config.output.ideas, config.output.techNotes]
         if files.contains(where: { $0.isEmpty || $0.contains("/") }) {
             problems.append("output file names must be non-empty and must not contain \"/\"")
@@ -114,7 +118,7 @@ public enum ConfigLoader {
         # voxmd configuration. Every key is optional; the values below are the defaults.
 
         [hotkey]
-        # macOS: "right_option", "f13", ...   Linux: evdev names such as "KEY_RIGHTALT", "KEY_F13"
+        # macOS: "right_option", "f13", ...   Linux: evdev names such as "KEY_RIGHTALT", "KEY_F13" (macOS names work too)
         key = \(quoted(config.hotkey.key))
         min_hold_ms = \(config.hotkey.minHoldMs)             # shorter presses are ignored as accidental
         max_record_seconds = \(config.hotkey.maxRecordSeconds)      # recording stops automatically after this
@@ -144,6 +148,11 @@ public enum ConfigLoader {
         [feedback]
         sounds = \(config.feedback.sounds)                      # short cues when recording starts, stops, and for the result
         notifications = \(config.feedback.notifications)               # a desktop notification with the result
+
+        [control]
+        # Where `voxmd record start|stop|toggle` reaches the daemon. Empty: $XDG_RUNTIME_DIR/voxmd.sock, or a per-user
+        # file in the temporary directory.
+        socket_path = \(quoted(config.control.socketPath))
 
         [output]
         root = \(quoted(config.output.root))

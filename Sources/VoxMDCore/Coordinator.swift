@@ -80,6 +80,22 @@ public actor Coordinator {
         }
     }
 
+    /// Starts a recording on request instead of a key press. Returns false when one is already running or it
+    /// could not be started.
+    public func startRecording() async -> Bool {
+        guard !recording else { return false }
+        await beginRecording()
+        return recording
+    }
+
+    /// Ends the recording on request. Unlike a key release this never discards a short recording: the user
+    /// asked for exactly this one. Returns false when nothing was recording.
+    public func stopRecording() async -> Bool {
+        guard recording else { return false }
+        await endRecording(enforceMinimum: false)
+        return true
+    }
+
     /// Suspends until nothing is recording and every queued clip has been processed.
     public func waitUntilIdle() async {
         guard recording || queued > 0 else { return }

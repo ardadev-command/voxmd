@@ -127,6 +127,44 @@ func eventually(timeout: Duration = .seconds(3), _ condition: () async -> Bool) 
         #expect(await rig.scripted.calls == 0)
     }
 
+    @Test func aRequestedStopKeepsEvenAShortRecording() async {
+        let rig = Rig()
+        #expect(await rig.coordinator.startRecording())
+        rig.clock.advance(by: 0.05)  // far below the minimum hold of a key press
+        #expect(await rig.coordinator.stopRecording())
+        await rig.coordinator.waitUntilIdle()
+
+        #expect(await rig.notifier.events == [.recordingStarted, .recordingStopped(queued: 1), .stored(count: 1)])
+    }
+
+    @Test func requestsToStartOrStopAtTheWrongTimeChangeNothing() async {
+        let rig = Rig()
+        #expect(await rig.coordinator.stopRecording() == false)
+        #expect(await rig.recorder.stopCalls == 0)
+
+        #expect(await rig.coordinator.startRecording())
+        #expect(await rig.coordinator.startRecording() == false)
+        #expect(await rig.recorder.startCalls == 1)
+        _ = await rig.coordinator.stopRecording()
+        await rig.coordinator.waitUntilIdle()
+    }
+
+    @Test func aRequestedStartThatFailsReportsIt() async {
+        let rig = Rig(recorder: FakeRecorder(startFailures: [TestError("no microphone")]))
+        #expect(await rig.coordinator.startRecording() == false)
+        #expect(await rig.coordinator.isRecording == false)
+        #expect(await rig.notifier.events.count == 1)
+    }
+
+    @Test func requestsAndKeyPressesShareOneRecording() async {
+        let rig = Rig()
+        #expect(await rig.coordinator.startRecording())
+        await rig.coordinator.handle(.pressed)  // the hotkey while a socket recording runs: no second recording
+        #expect(await rig.recorder.startCalls == 1)
+        _ = await rig.coordinator.stopRecording()
+        await rig.coordinator.waitUntilIdle()
+    }
+
     @Test func ignoresRepeatedPressesAndStrayReleases() async {
         let rig = Rig()
         await rig.coordinator.handle(.released)
