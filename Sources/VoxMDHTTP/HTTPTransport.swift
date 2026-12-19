@@ -35,6 +35,16 @@ public protocol HTTPTransport: Sendable {
 public struct AsyncHTTPTransport: HTTPTransport {
     private static let maximumResponseBytes = 16 * 1024 * 1024
 
+    /// On macOS, AsyncHTTPClient's default is to wait for a refused connection to become possible instead of
+    /// failing, so a server that is not running kept a recording "filing" until the whole request timeout ran
+    /// out (one to two minutes). A refusal has to fail at once: the recording is kept and retried later.
+    /// A process-wide client, like `HTTPClient.shared`, so it is never deallocated before a shutdown.
+    private static let client: HTTPClient = {
+        var configuration = HTTPClient.Configuration()
+        configuration.networkFrameworkWaitForConnectivity = false
+        return HTTPClient(eventLoopGroupProvider: .singleton, configuration: configuration)
+    }()
+
     public init() {}
 
     public func post(_ request: HTTPRequestData) async throws -> HTTPResponseData {
@@ -45,7 +55,7 @@ public struct AsyncHTTPTransport: HTTPTransport {
         }
         outgoing.body = .bytes(ByteBuffer(bytes: request.body))
 
-        let response = try await HTTPClient.shared.execute(
+        let response = try await Self.client.execute(
             outgoing, timeout: .seconds(Int64(request.timeoutSeconds))
         )
         let buffer = try await response.body.collect(upTo: Self.maximumResponseBytes)
