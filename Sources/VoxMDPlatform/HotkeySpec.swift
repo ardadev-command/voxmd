@@ -14,8 +14,9 @@ public enum HotkeyError: Error, Equatable, CustomStringConvertible {
         case .unsupportedOnThisPlatform(let name):
             "the hotkey \"\(name)\" is not supported on this platform yet"
         case .permissionDenied:
-            "voxmd is not allowed to observe the keyboard. Allow the app you run it from (for example Terminal) in "
-                + "System Settings > Privacy & Security > Input Monitoring, then start voxmd again."
+            "voxmd is not allowed to observe the keyboard. In System Settings > Privacy & Security > Input Monitoring, "
+                + "allow the app you run it from (for example Terminal), or, when launchd starts it, the voxmd program "
+                + "itself (`voxmd service status` shows where it is). Then start voxmd again."
         case .tapCreationFailed:
             "the keyboard event tap could not be created"
         }

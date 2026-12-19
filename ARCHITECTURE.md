@@ -511,5 +511,6 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   four Turkish recordings were transcribed and filed. The small LLM dropped details from a longer recording
   (times, tasks) and wrote English titles over Turkish text, so prompt tuning for small models is still open
   (risk 4).
-- **Not yet verified:** which program macOS asks for permissions when the LaunchAgent runs (assumed: the `voxmd`
-  binary).
+- The LaunchAgent works: macOS attaches Input Monitoring to the `voxmd` binary itself, which has to be added by hand
+  in System Settings (no prompt appeared for a launchd job); until then `voxmd run` exits with a usage error and
+  launchd retries every 10 s. A recording made through the agent was filed as a to-do.
