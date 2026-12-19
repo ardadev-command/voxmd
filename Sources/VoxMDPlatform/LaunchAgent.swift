@@ -56,7 +56,7 @@ public enum LaunchControl {
     private static var domain: String { "gui/\(getuid())" }
 
     public static func load(plist: URL) throws {
-        try? run(["bootout", "\(domain)/\(plistLabel(plist))"])  // replace a running copy; fine if none
+        _ = try? run(["bootout", "\(domain)/\(plistLabel(plist))"])  // replace a running copy; fine if none
         try run(["bootstrap", domain, plist.path])
     }
 
