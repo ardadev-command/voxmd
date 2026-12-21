@@ -81,8 +81,7 @@ voxmd/
 ├── Package.swift
 ├── ARCHITECTURE.md
 ├── Vendor/
-│   ├── whisper.cpp/            # git submodule, pinned tag (e.g. v1.9.6)
-│   └── miniaudio/              # miniaudio.h
+│   └── whisper.cpp/            # git submodule, pinned tag (e.g. v1.9.6)
 ├── Scripts/
 │   └── build-whisper.sh        # builds static libwhisper/libggml with CMake (mac + linux)
 ├── Sources/
@@ -272,7 +271,8 @@ serial worker, so a new recording can start while earlier ones are still being p
   (loading a model on every recording would take seconds). `whisper_full` is blocking, so it is wrapped behind an
   `async` interface on a dedicated thread/queue; only one inference runs at a time.
 - **Model:** the recommended default is `ggml-large-v3-turbo-q5_0` (roughly 0.6 GB) for multilingual accuracy; use
-  `small` or `base` on constrained machines. Selectable in config and downloadable with `voxmd models pull <name>`.
+  `small` or `base` on constrained machines. Selectable in config (`whisper.model_path`);
+  models are downloaded by hand, voxmd has no download command.
 - **Language:** configurable (`language = "auto"` or an explicit code such as `"en"`, `"tr"`). Pinning the language is
   more reliable than auto-detection on short clips. `initial_prompt` accepts a vocabulary hint (project names,
   jargon) to improve recognition of technical terms.
@@ -379,7 +379,6 @@ Commands (`swift-argument-parser`):
 | `voxmd record start\|stop\|toggle\|status` | External trigger over a socket |
 | `voxmd doctor` | Check config, hotkey, permissions, input devices, model file, LLM reachability, notes folder |
 | `voxmd service install\|uninstall\|status` | Manage the macOS LaunchAgent or the Linux `systemd --user` unit |
-| `voxmd models pull\|list` | Manage Whisper models |
 | `voxmd retry [--list] [<id>…] [--adopt <id>]` | Reprocess this machine's pending recordings (all, or only the named ones; `--list` shows what waits and why), optionally taking over one from another machine |
 | `voxmd adopt-notes` | Rename the shared note files (`todos.md`) to this machine's `machine_name` files, once, on one machine |
 | `voxmd secret set\|delete\|status <name>` | Keep an API key in the Keychain / Secret Service; the config refers to it by name |
