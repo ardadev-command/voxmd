@@ -101,6 +101,12 @@ let package = Package(
         .target(name: "VoxMDAudio", dependencies: ["VoxMDCore", "CMiniaudio"]),
         .testTarget(name: "VoxMDAudioTests", dependencies: ["VoxMDAudio", "VoxMDCore"]),
 
+        // A small D-Bus client for the desktop portal. Pure Swift over Unix sockets.
+        .target(name: "VoxMDDBus"),
+        // A message bus inside the test process.
+        .target(name: "DBusTestSupport", dependencies: ["VoxMDDBus"], path: "Tests/DBusTestSupport"),
+        .testTarget(name: "VoxMDDBusTests", dependencies: ["VoxMDDBus", "DBusTestSupport"]),
+
         // evdev ioctls for the Linux hotkey. The C code is empty on other platforms.
         .target(name: "CInputShim"),
 
