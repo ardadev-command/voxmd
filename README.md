@@ -28,13 +28,28 @@ Scripts/build-whisper.sh
 swift build --traits Whisper
 ```
 
+## Install
+
+Build an optimized binary and put it on your `PATH`. These commands include local transcription, so run
+`Scripts/build-whisper.sh` first; leave out `--traits Whisper` if you only use a remote server.
+
+```bash
+swift build -c release --traits Whisper
+mkdir -p ~/.local/bin
+install .build/release/voxmd ~/.local/bin/voxmd
+```
+
+If your shell does not find `voxmd`, add `~/.local/bin` to `PATH`. On Linux the program uses the Swift runtime of the
+toolchain that built it, so keep that toolchain installed. After updating, repeat these commands, and run
+`voxmd service install` again if you use the login service.
+
 ## Use
 
 1. Create a config file and open it:
 
    ```bash
-   swift run voxmd config init
-   swift run voxmd config path
+   voxmd config init
+   voxmd config path
    ```
 
 2. Choose how speech is transcribed:
@@ -56,8 +71,8 @@ swift build --traits Whisper
 4. Check the setup, then start listening:
 
    ```bash
-   swift run --traits Whisper voxmd doctor
-   swift run --traits Whisper voxmd run
+   voxmd doctor
+   voxmd run
    ```
 
    Hold **Right Option** (`hotkey.key`), talk, release. macOS asks for **Input Monitoring** and **Microphone**
@@ -107,7 +122,7 @@ swift build --traits Whisper
 5. Or turn an existing recording into notes:
 
    ```bash
-   swift run --traits Whisper voxmd transcribe memo.wav
+   voxmd transcribe memo.wav
    ```
 
    Notes are appended to `todos.md`, `project-ideas.md` and `tech-notes.md` in `~/Documents/VoxMD`. If a step fails
