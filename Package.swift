@@ -114,9 +114,12 @@ let package = Package(
         // behind `#if os(...)`; the rest is pure Swift.
         .target(
             name: "VoxMDPlatform",
-            dependencies: ["VoxMDCore", .target(name: "CInputShim", condition: .when(platforms: [.linux]))]
+            dependencies: [
+                "VoxMDCore", "VoxMDDBus",
+                .target(name: "CInputShim", condition: .when(platforms: [.linux])),
+            ]
         ),
-        .testTarget(name: "VoxMDPlatformTests", dependencies: ["VoxMDPlatform", "VoxMDCore"]),
+        .testTarget(name: "VoxMDPlatformTests", dependencies: ["VoxMDPlatform", "VoxMDCore", "VoxMDDBus", "DBusTestSupport"]),
 
         // Command-line entry point.
         .executableTarget(

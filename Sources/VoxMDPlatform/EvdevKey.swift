@@ -63,6 +63,14 @@ public struct EvdevKey: Sendable, Equatable {
         throw HotkeyError.unknownKey(text)
     }
 
+    /// The key as the portal's shortcut syntax writes it, for suggesting it to the desktop. Only function keys:
+    /// that syntax has no way to name a modifier on its own, and other keys alone make poor shortcuts.
+    public var portalTrigger: String? {
+        let short = name.dropFirst("KEY_".count)
+        guard name.hasPrefix("KEY_F"), let number = Int(short.dropFirst()), (1...24).contains(number) else { return nil }
+        return String(short)
+    }
+
     /// The names `parse` accepts directly, for messages.
     public static var knownNames: [String] { table.keys.sorted() }
 }

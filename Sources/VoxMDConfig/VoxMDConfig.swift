@@ -30,10 +30,22 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
     // MARK: - Sections
 
     public struct Hotkey: Codable, Sendable, Equatable {
+        public enum Backend: String, Codable, Sendable, Equatable {
+            /// Read the keyboard devices (`/dev/input`).
+            case evdev
+            /// Let the desktop watch a global shortcut (XDG GlobalShortcuts portal).
+            case portal
+        }
+
         /// macOS: `right_option`, `f13`, ... Linux: evdev names such as `KEY_RIGHTALT` (the macOS names work too).
         public var key: String = Platform.current.defaultHotkey
         public var minHoldMs: Int = 300
         public var maxRecordSeconds: Int = 120
+        /// Linux only: who watches the key.
+        public var backend: Backend = .evdev
+        /// Linux with the portal: the keys to suggest to the desktop, such as `CTRL+ALT+space`. Empty suggests
+        /// `key` when it is a function key, and nothing otherwise.
+        public var portalTrigger: String = ""
 
         public init() {}
 
@@ -41,6 +53,8 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             case key
             case minHoldMs = "min_hold_ms"
             case maxRecordSeconds = "max_record_seconds"
+            case backend
+            case portalTrigger = "portal_trigger"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -48,6 +62,8 @@ public struct VoxMDConfig: Codable, Sendable, Equatable {
             key = try c.value(.key, default: key)
             minHoldMs = try c.value(.minHoldMs, default: minHoldMs)
             maxRecordSeconds = try c.value(.maxRecordSeconds, default: maxRecordSeconds)
+            backend = try c.value(.backend, default: backend)
+            portalTrigger = try c.value(.portalTrigger, default: portalTrigger)
         }
     }
 

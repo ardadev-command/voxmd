@@ -8,11 +8,17 @@ public struct SystemdUnit: Sendable, Equatable {
     public var arguments: [String]
     /// Optional `KEY=value` file for secrets such as the LLM API key; read by systemd, never written by voxmd.
     public var environmentFile: String?
+    /// Start with the desktop session instead of at login: the desktop portal is only there from then on.
+    public var needsGraphicalSession: Bool
 
-    public init(executable: String, arguments: [String] = ["run"], environmentFile: String? = nil) {
+    public init(
+        executable: String, arguments: [String] = ["run"], environmentFile: String? = nil,
+        needsGraphicalSession: Bool = false
+    ) {
         self.executable = executable
         self.arguments = arguments
         self.environmentFile = environmentFile
+        self.needsGraphicalSession = needsGraphicalSession
     }
 
     /// `$XDG_CONFIG_HOME/systemd/user/voxmd.service`, the place `systemctl --user` looks first.
@@ -63,15 +69,21 @@ public struct SystemdUnit: Sendable, Equatable {
             // The leading "-" makes the file optional.
             service.append("EnvironmentFile=-\(environmentFile.replacingOccurrences(of: "%", with: "%%"))")
         }
+        var unit = ["Description=VoxMD hold-to-talk voice notes"]
+        var target = "default.target"
+        if needsGraphicalSession {
+            target = "graphical-session.target"
+            unit += ["After=\(target)", "PartOf=\(target)"]
+        }
         return """
         [Unit]
-        Description=VoxMD hold-to-talk voice notes
+        \(unit.joined(separator: "\n"))
 
         [Service]
         \(service.joined(separator: "\n"))
 
         [Install]
-        WantedBy=default.target
+        WantedBy=\(target)
 
         """
     }
@@ -85,7 +97,8 @@ public enum SystemControl {
 
     public static func enableAndRestart(unit: String = SystemdUnit.defaultName) throws {
         try run(["daemon-reload"])
-        try run(["enable", unit])
+        // `reenable` also moves the link when the unit changed the target it belongs to.
+        try run(["reenable", unit])
         // `restart` also starts a stopped unit, and it picks up a rebuilt binary of one that is already running.
         try run(["restart", unit])
     }

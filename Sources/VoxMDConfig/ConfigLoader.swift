@@ -52,6 +52,13 @@ public enum ConfigLoader {
         if config.hotkey.key.trimmingCharacters(in: .whitespaces).isEmpty {
             problems.append("hotkey.key must not be empty")
         }
+        let trigger = config.hotkey.portalTrigger
+        if !trigger.isEmpty, trigger.wholeMatch(of: /(?:(?:CTRL|ALT|SHIFT|NUM|LOGO)\+)*[A-Za-z0-9_]+/) == nil {
+            problems.append(
+                "hotkey.portal_trigger must be a key name, optionally after CTRL+, ALT+, SHIFT+, NUM+ or LOGO+, "
+                    + "such as \"CTRL+ALT+space\" or \"F13\""
+            )
+        }
         if config.hotkey.minHoldMs < 0 {
             problems.append("hotkey.min_hold_ms must be 0 or more")
         }
@@ -141,6 +148,10 @@ public enum ConfigLoader {
         key = \(quoted(config.hotkey.key))
         min_hold_ms = \(config.hotkey.minHoldMs)             # shorter presses are ignored as accidental
         max_record_seconds = \(config.hotkey.maxRecordSeconds)      # recording stops automatically after this
+        # Linux: "evdev" reads the keyboards (needs the `input` group). "portal" lets the desktop watch a global
+        # shortcut instead (GNOME 48+, KDE Plasma, Hyprland).
+        backend = \(quoted(config.hotkey.backend.rawValue))
+        portal_trigger = \(quoted(config.hotkey.portalTrigger))           # suggestion for the desktop, e.g. "CTRL+ALT+space"
 
         [audio]
         device = \(quoted(config.audio.device))

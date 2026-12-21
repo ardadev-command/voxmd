@@ -47,4 +47,11 @@ import Testing
             #expect(try EvdevKey.parse(name).name == name)
         }
     }
+
+    @Test func onlyFunctionKeysAreSuggestedToThePortal() throws {
+        #expect(try EvdevKey.parse("f13").portalTrigger == "F13")
+        #expect(try EvdevKey.parse("KEY_F1").portalTrigger == "F1")
+        #expect(try EvdevKey.parse("right_option").portalTrigger == nil)
+        #expect(try EvdevKey.parse("fn").portalTrigger == nil)
+    }
 }

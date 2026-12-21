@@ -9,6 +9,8 @@ public enum HotkeyError: Error, Equatable, CustomStringConvertible {
     case noInputAccess(directory: String)
     /// Linux: no readable device offers the key.
     case noKeyboard(key: String, directory: String)
+    /// Linux: the desktop portal cannot watch the shortcut, for the reason given.
+    case portal(String)
 
     public var description: String {
         switch self {
@@ -30,6 +32,9 @@ public enum HotkeyError: Error, Equatable, CustomStringConvertible {
                 + "shortcut of your desktop instead."
         case .noKeyboard(let key, let directory):
             "no keyboard in \(directory) has the key \(key). Is the keyboard plugged in, and is the key name right?"
+        case .portal(let reason):
+            "the desktop portal cannot watch the shortcut: \(reason). Set hotkey.backend = \"evdev\", or bind "
+                + "`voxmd record toggle` to a shortcut of your desktop instead."
         }
     }
 }

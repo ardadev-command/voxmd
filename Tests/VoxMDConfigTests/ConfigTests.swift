@@ -79,6 +79,23 @@ import Testing
         }
     }
 
+    @Test func theHotkeyCanBeLeftToTheDesktopPortal() throws {
+        #expect(VoxMDConfig.default.hotkey.backend == .evdev)
+        let config = try ConfigLoader.parse("""
+            [hotkey]
+            backend = "portal"
+            portal_trigger = "CTRL+ALT+space"
+            """)
+        #expect(config.hotkey.backend == .portal)
+        #expect(config.hotkey.portalTrigger == "CTRL+ALT+space")
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse("[hotkey]\nbackend = \"x11\"") }
+    }
+
+    @Test(arguments: ["Ctrl+space", "CTRL+", "CTRL + a", "<Control>space"])
+    func rejectsATriggerInAnotherSyntax(_ trigger: String) {
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse("[hotkey]\nportal_trigger = \"\(trigger)\"") }
+    }
+
     @Test func secretNamesAreOptionalAndChecked() throws {
         #expect(VoxMDConfig.default.llm.apiKeySecret.isEmpty && VoxMDConfig.default.whisper.remoteApiKeySecret.isEmpty)
         let config = try ConfigLoader.parse("[llm]\napi_key_secret = \"llm-key.1\"\n[whisper]\nremote_api_key_secret = \"stt\"")

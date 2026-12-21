@@ -15,7 +15,7 @@ struct Service: ParsableCommand {
             discussion: """
                 The service runs this very binary, so reinstall after moving or rebuilding it. macOS asks for \
                 Input Monitoring and Microphone permission for the program itself, not for Terminal. On Linux \
-                your user needs to be in the `input` group for the hotkey.
+                your user needs to be in the `input` group for the hotkey, unless hotkey.backend is "portal".
                 """
         )
         @OptionGroup var options: ConfigOptions
@@ -59,7 +59,11 @@ struct Service: ParsableCommand {
             var arguments = ["run"]
             if options.config != nil { arguments += ["--config", options.url.path] }
             let environmentFile = Self.environmentFile()
-            let unit = SystemdUnit(executable: try Self.executablePath(), arguments: arguments, environmentFile: environmentFile)
+            let usesPortal = config.hotkey.backend == .portal
+            let unit = SystemdUnit(
+                executable: try currentExecutablePath(), arguments: arguments, environmentFile: environmentFile,
+                needsGraphicalSession: usesPortal
+            )
 
             guard SystemControl.isAvailable() else {
                 throw ValidationError("systemd does not answer for this user (`systemctl --user` failed). Run voxmd under your own supervisor, or log in with a full session.")
@@ -67,6 +71,7 @@ struct Service: ParsableCommand {
             let unitURL = SystemdUnit.unitURL()
             try FileManager.default.createDirectory(at: unitURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try unit.contents().write(to: unitURL, atomically: true, encoding: .utf8)
+            if usesPortal { try PortalDesktopEntry.install(executable: unit.executable) }
             do {
                 try SystemControl.enableAndRestart()
             } catch {
@@ -89,13 +94,6 @@ struct Service: ParsableCommand {
             ConfigPaths.configFile().deletingLastPathComponent().appendingPathComponent("environment").path
         }
 
-        private static func executablePath() throws -> String {
-            let resolved = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().path
-            guard FileManager.default.isExecutableFile(atPath: resolved) else {
-                throw ValidationError("Could not find this program's own path. Run it with its full path.")
-            }
-            return resolved
-        }
         #endif
 
         #if os(macOS)
@@ -141,6 +139,11 @@ struct Service: ParsableCommand {
             }
             try FileManager.default.removeItem(at: unitURL)
             print("Removed \(unitURL.path)")
+            let desktopEntry = PortalDesktopEntry.url()
+            if FileManager.default.fileExists(atPath: desktopEntry.path) {
+                try FileManager.default.removeItem(at: desktopEntry)
+                print("Removed \(desktopEntry.path)")
+            }
             #else
             throw ValidationError("Services are only supported on macOS and Linux.")
             #endif

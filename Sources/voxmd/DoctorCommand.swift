@@ -61,7 +61,20 @@ struct Doctor: AsyncParsableCommand {
         case .denied: report(.failure, "Microphone: denied. \(Self.microphoneAdvice)")
         }
         #elseif os(Linux)
-        if let hotkey {
+        if let hotkey, hotkey.backend == .portal {
+            do {
+                let version = try PortalHotkeyMonitor.portalVersion()
+                report(.ok, "portal: global shortcuts available (version \(version))")
+            } catch {
+                report(.failure, "portal: \(error)")
+            }
+            let desktopEntry = PortalDesktopEntry.url()
+            if FileManager.default.fileExists(atPath: desktopEntry.path) {
+                report(.ok, "portal: \(desktopEntry.path)")
+            } else {
+                report(.warning, "portal: \(desktopEntry.path) is not there yet; `voxmd run` writes it")
+            }
+        } else if let hotkey {
             let scan = EvdevDevices.scan(key: hotkey.key)
             if scan.directoryMissing {
                 report(.failure, "input: \(EvdevDevices.defaultDirectory) does not exist, so the hotkey cannot work here. `voxmd record toggle` still does.")

@@ -22,6 +22,17 @@ import Testing
         #expect(seconds == "TimeoutStopSec=120")
     }
 
+    @Test func startsWithTheDesktopSessionWhenItNeedsOne() {
+        let plain = lines(SystemdUnit(executable: "/bin/voxmd"))
+        #expect(plain.contains("WantedBy=default.target"))
+        #expect(!plain.contains { $0.hasPrefix("After=") })
+
+        let graphical = lines(SystemdUnit(executable: "/bin/voxmd", needsGraphicalSession: true))
+        #expect(graphical.contains("After=graphical-session.target"))
+        #expect(graphical.contains("PartOf=graphical-session.target"))
+        #expect(graphical.contains("WantedBy=graphical-session.target"))
+    }
+
     @Test func quotesWordsSoSystemdReadsThemLiterally() {
         #expect(SystemdUnit.quote("plain") == "\"plain\"")
         #expect(SystemdUnit.quote("/home/a b/voxmd") == "\"/home/a b/voxmd\"")
