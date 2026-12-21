@@ -102,9 +102,9 @@ struct Run: AsyncParsableCommand {
         #endif
 
         if monitor != nil {
-            print("voxmd is listening. Hold \(hotkey.name) to talk; release to file the notes. Ctrl-C quits.")
+            printNow("voxmd is listening. Hold \(hotkey.name) to talk; release to file the notes. Ctrl-C quits.")
         } else {
-            print("voxmd is listening on \(socketPath) only. Use `voxmd record toggle`. Ctrl-C quits.")
+            printNow("voxmd is listening on \(socketPath) only. Use `voxmd record toggle`. Ctrl-C quits.")
         }
         Task { await retryEarlierRecordings(runtime) }
         // Without a hotkey the stream never yields and never ends, which keeps the daemon alive for the socket.
@@ -167,7 +167,7 @@ struct Run: AsyncParsableCommand {
         do {
             let report = try await runtime.pipeline.retryPending()
             guard !report.outcomes.isEmpty else { return }
-            print("Retried \(report.outcomes.count) earlier recording(s).")
+            printNow("Retried \(report.outcomes.count) earlier recording(s).")
         } catch {
             printError("warning: could not retry earlier recordings: \(error)")
         }

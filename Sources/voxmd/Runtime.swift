@@ -136,6 +136,13 @@ struct Runtime {
     }
 }
 
+/// `print` for the daemon. A service's output goes to a log file or the journal, where stdio would hold the
+/// line back until its buffer fills or the daemon exits.
+func printNow(_ message: String) {
+    print(message)
+    fflush(nil)  // every stream: naming `stdout` is a concurrency error with Glibc
+}
+
 func printError(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
