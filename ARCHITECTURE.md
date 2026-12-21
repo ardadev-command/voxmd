@@ -89,6 +89,7 @@ voxmd/
 │   ├── CWhisper/               # systemLibrary / modulemap: exposes whisper.h to Swift
 │   ├── CMiniaudio/             # miniaudio.h + thin C shim (callback → ring buffer)
 │   ├── CInputShim/             # (Linux only) C shim for <linux/input.h> macros / ioctls
+│   ├── VoxMDDBus/              # small D-Bus client (pure Swift), for the desktop portal
 │   ├── VoxMDHTTP/              # HTTP transport protocol + AsyncHTTPClient implementation
 │   ├── VoxMDCore/              # pure Swift: models, protocols, Pipeline, Coordinator, journal port
 │   ├── VoxMDConfig/            # TOML config model, validation, platform paths (depends on TOMLKit only)
@@ -98,7 +99,7 @@ voxmd/
 │   ├── VoxMDStore/             # MarkdownStore, Journal, file locking
 │   ├── VoxMDPlatform/          # HotkeyMonitor/Notifier protocols + #if os() factory
 │   │   ├── macOS/              # CGEventTap, UNUserNotification, permission checks
-│   │   └── Linux/              # evdev, notify-send / D-Bus, (optional) portal
+│   │   └── Linux/              # evdev, notify-send, desktop portal
 │   └── voxmd/                  # executable: argument-parser commands + daemon
 └── Tests/
 ```
@@ -108,8 +109,8 @@ platform API; the whole outside world sits behind protocols, so Pipeline tests r
 
 **Status:** everything needed to process an audio file exists (phases 0 and 1), and so does live recording on macOS
 (phase 2) and Linux (phase 3): `CMiniaudio`, `VoxMDAudio`, `CInputShim` and `VoxMDPlatform`, which holds the macOS half
-(`MacHotkeyMonitor`, `MacNotifier`, `LaunchAgent`), the Linux half (`EvdevHotkeyMonitor`, `LinuxNotifier`,
-`SystemdUnit`) and what both share (`ControlSocket`, `FeedbackPlan`).
+(`MacHotkeyMonitor`, `MacNotifier`, `LaunchAgent`), the Linux half (`EvdevHotkeyMonitor`, `PortalHotkeyMonitor` over
+`VoxMDDBus`, `LinuxNotifier`, `SystemdUnit`) and what both share (`ControlSocket`, `FeedbackPlan`).
 
 ### Core protocols (`VoxMDCore`)
 
@@ -212,10 +213,26 @@ Requirement: **hold a single key** (e.g. Right Option / F13 / Caps Lock). Press 
    is `KEY_RIGHTMETA`), so one config serves both systems. `EvdevKey` is pure Swift and tested everywhere.
    Without read access (or without a keyboard) `voxmd run` does not give up: it says why and keeps serving the
    socket below, so a desktop shortcut can still drive it.
-2. **XDG GlobalShortcuts portal (optional, not implemented yet):** its `Activated` / `Deactivated` signals map exactly onto
-   hold-to-talk and need no group membership. However, it exists only in the GNOME, KDE Plasma and Hyprland portal
-   backends (not Sway or most wlroots compositors), and KDE has bug reports of `Deactivated` firing when an unrelated
-   key is released — so it is not the default.
+2. **XDG GlobalShortcuts portal (optional, `hotkey.backend = "portal"`):** the desktop owns the key and its
+   `Activated` / `Deactivated` signals map onto hold-to-talk, with no group membership. It exists only in the GNOME,
+   KDE Plasma and Hyprland portal backends (not Sway or most wlroots compositors), and KDE has bug reports of
+   `Deactivated` firing when an unrelated key is released — so it is not the default.
+   - **D-Bus:** `VoxMDDBus` speaks the wire protocol itself (marshalling, `EXTERNAL` authentication, calls, signals,
+     path and abstract sockets). libdbus or sd-bus would add a system package and a second C shim to the Linux build
+     for a handful of calls.
+   - **Identity:** xdg-desktop-portal 1.21 refuses global shortcuts to an application it cannot name, and it cannot
+     name a daemon that was not started by the desktop. voxmd therefore calls `host.portal.Registry.Register` (1.19.4
+     and later) before anything else, with the app id `io.github.ardadev_command.voxmd`, and writes the matching
+     hidden `.desktop` file that the portal looks up.
+   - **Session:** `CreateSession`, then `BindShortcuts` with the one shortcut `push-to-talk`. The desktop may ask the
+     user to confirm, so that answer is awaited on the reading thread. `preferred_trigger` is `hotkey.portal_trigger`,
+     or `hotkey.key` when it is a function key; a modifier on its own, such as the default Right Alt, cannot be
+     written in the portal's shortcut syntax, so the user picks the keys in the desktop.
+   - **Robustness:** only signals sent by the owner of the portal's bus name count. A closed session, a stopped portal
+     or a lost bus releases a held key. A restarted portal gets a new session. The event stream never ends for any of
+     these, because the daemon exits when it does.
+   - **Service:** with this backend the systemd unit is ordered after, and wanted by, `graphical-session.target`,
+     because the portal is not there before the desktop session.
 3. **Compositor bindings:** `voxmd record start` / `stop` / `toggle` / `status` forward the command to the daemon
    over a Unix socket. Users can bind these to their window manager's shortcuts (e.g. `bindsym` in Sway or `bind` in
    Hyprland; if press and release can be bound separately it behaves as hold-to-talk, otherwise as toggle). The
@@ -408,6 +425,8 @@ Location: `~/.config/voxmd/config.toml` on Linux, `~/Library/Application Support
 key = "right_option"        # linux: "KEY_RIGHTALT" / "KEY_F13"
 min_hold_ms = 300
 max_record_seconds = 120
+backend = "evdev"           # linux: "portal" lets the desktop watch a global shortcut
+portal_trigger = ""         # keys to suggest to the desktop, such as "CTRL+ALT+space"
 
 [audio]
 device = "default"
@@ -484,7 +503,8 @@ let package = Package(
                 .product(name: "AsyncHTTPClient", package: "async-http-client")]),
         .target(name: "VoxMDStore", dependencies: ["VoxMDCore"]),
         .target(name: "VoxMDConfig", dependencies: [.product(name: "TOMLKit", package: "TOMLKit")]),
-        .target(name: "VoxMDPlatform", dependencies: ["VoxMDCore",
+        .target(name: "VoxMDDBus"),
+        .target(name: "VoxMDPlatform", dependencies: ["VoxMDCore", "VoxMDDBus",
                 .target(name: "CInputShim", condition: .when(platforms: [.linux]))]),
         .executableTarget(name: "voxmd", dependencies: [
             "VoxMDCore", "VoxMDConfig", "VoxMDAudio", "VoxMDWhisper", "VoxMDLLM", "VoxMDStore", "VoxMDPlatform",
@@ -522,7 +542,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 | **1 – End to end from a file** ✅ | `RemoteTranscriber` and whisper.cpp, LLM client, `voxmd transcribe file.wav`, `voxmd retry` | WAV → correct Markdown (verified against a mock server; quality with real models not yet evaluated) |
 | **2 – macOS live** ✅ | miniaudio recording, `CGEventTap`, permissions, notifications, LaunchAgent, `voxmd run` / `doctor` / `service` | Hold Right Option → note appears within moments (verified by hand: a real Right Option press recorded 5.6 s, which reached stand-in transcription and LLM servers and ended as a to-do in `todos.md`; a real model and LLM then worked too, see the research notes) |
 | **3 – Linux live** ✅ (not hand-tested) | evdev hotkey, socket trigger, systemd unit, `doctor` | Same flow on Linux (verified in a container with a virtual keyboard and on a Fedora VM under a real systemd, not on a desktop with a physical keyboard and microphone; see the research notes) |
-| **4 – Polish** (portal open) | VAD tuning ✅, menu-bar icon ✅, Keychain/libsecret ✅, `retry` UX ✅; **XDG GlobalShortcuts portal not started** | Ready for daily use |
+| **4 – Polish** ✅ (portal not tried on a desktop) | VAD tuning, menu-bar icon, Keychain/libsecret, `retry` UX, XDG GlobalShortcuts portal | Ready for daily use |
 
 ---
 
@@ -531,7 +551,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
    transcription (`Scripts/build-whisper.sh`, then `--traits Whisper`). Vendoring the sources as a C++ target is possible but
    fragile because of ggml backend flags, so it is not recommended initially.
 2. **Hotkey on Wayland:** evdev requires `input` group membership (this must be stated clearly at first setup). The
-   portal route depends on the compositor.
+   portal route depends on the compositor and has not been tried on a real desktop.
 3. **Whisper accuracy** is very sensitive to model size and language; compare `small` against `large-v3-turbo` on
    real speech in phase 1.
 4. **LLM categorization quality** varies with small local models; few-shot examples will be added to the prompt and
@@ -555,7 +575,8 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
 - WhisperKit / argmax-oss-swift documents no Linux support; its Linux build on Swift Package Index appears to fail
   with Swift 6.4.
 - The XDG GlobalShortcuts portal defines `Activated` / `Deactivated` signals; it is available on GNOME, KDE Plasma
-  and Hyprland, not on Sway / wlroots.
+  and Hyprland, not on Sway / wlroots. Checked 2026-12-21 against the xdg-desktop-portal sources: the portal arrived in
+  1.16.0, the host app registry in 1.19.4, and 1.21.0 made a non-empty app id a requirement for global shortcuts.
 - Preferring AsyncHTTPClient over URLSession on Linux rests on community experience (anecdotes from older Swift
   versions); to be re-verified with the target Swift version in phase 1.
 - Latest tags seen when the skeleton was created: swift-argument-parser 1.8.2, swift-log 1.18.0, TOMLKit 0.6.0,
@@ -585,7 +606,7 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   microphone through PulseAudio or PipeWire, `notify-send` / `canberra-gtk-play` output, desktop shortcuts bound to
   `voxmd record`, and the systemd unit on a full login session. Treat Linux live recording as unverified until a hands-on
   run is recorded here, as was done for macOS in phase 2.
-- **Phase 4 (everything except the portal) was checked as follows.** `retry --list` and `retry <id>` ran against a
+- **The rest of phase 4 was checked as follows.** `retry --list` and `retry <id>` ran against a
   throwaway notes folder and are covered by unit tests. The silence gate ran end to end with the real microphone: a
   recording below the threshold was journaled, never sent to the (unreachable) server, and ended as an empty entry. The
   VAD parameters are passed to whisper.cpp (the trait build compiles and its smoke tests pass) but were **not** tried
@@ -597,6 +618,13 @@ Note: in SwiftPM, `platforms:` only constrains the Apple side; Linux is supporte
   capture does not include another process's menu window) or a click on its items; they are plain `NSMenuItem`s with
   target and action. The Linux build and the whole suite pass in a container, and the release binary ran there as
   `voxmd run` with `SIGTERM` ending it with status 0.
+- **The portal backend was checked without a desktop.** Unit tests run the D-Bus client and the monitor against an
+  in-process bus, including damaged messages. In a container the built daemon then ran against a real `dbus-daemon`
+  with a stand-in portal written on libdbus (path and abstract sockets, activation on demand, a signal from another
+  client ignored), and against the real xdg-desktop-portal 1.21.1 with a stand-in desktop backend behind it:
+  registration, the app id reaching the backend, binding, press and release, a session closed by the desktop, a portal
+  restart and `SIGTERM`. Still open: GNOME, KDE Plasma and Hyprland themselves (their confirmation dialog, what they
+  do with the suggested keys, KDE's `Deactivated` bug) and the service starting with a real graphical session.
 - Fixed on the way: with AsyncHTTPClient's macOS default, a refused connection was waited out for the whole request
   timeout instead of failing, which left a recording "filing" for a minute or two when Ollama or the Whisper server
   was down.

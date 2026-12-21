@@ -47,7 +47,8 @@ docker run --rm -v "$PWD":/src:ro swift:6.2 bash -c 'mkdir /work && cd /src && t
 - `Sources/VoxMDHTTP` — HTTP transport protocol and its AsyncHTTPClient implementation. Fake it in tests.
 - `Sources/VoxMDLLM` — `Organizer` for OpenAI-compatible chat completions: prompt, output-mode fallback, reply parsing.
 - `Sources/CInputShim` — the evdev `ioctl`s Swift cannot call (Linux; empty C elsewhere).
-- `Sources/VoxMDPlatform` — hotkey (CGEventTap / evdev), control socket, notifier, secret store, LaunchAgent / systemd unit.
+- `Sources/VoxMDDBus` — D-Bus wire format and client, without libdbus; `Tests/DBusTestSupport` is a fake bus.
+- `Sources/VoxMDPlatform` — hotkey (CGEventTap / evdev / desktop portal), control socket, notifier, secret store, LaunchAgent / systemd unit.
 - `Sources/VoxMDWhisper` — `Transcriber` implementations: in-process whisper.cpp (`CWhisper`) and a remote server.
 - `Vendor/whisper.cpp` — pinned submodule. Do not edit; `Vendor/build/` is generated.
 - `Sources/voxmd` — CLI entry point and the only place where concrete implementations are wired together.

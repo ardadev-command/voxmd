@@ -75,6 +75,21 @@ swift build --traits Whisper
    sudo usermod -aG input $USER    # then log out and in again
    ```
 
+   **Or let the desktop watch the shortcut** (GNOME 48 and later, KDE Plasma, Hyprland; no `input` group needed; not
+   yet tried on a real desktop):
+
+   ```toml
+   [hotkey]
+   backend = "portal"
+   portal_trigger = "CTRL+ALT+space"   # only a suggestion; the desktop has the last word
+   ```
+
+   The first start may open a dialog that asks you to confirm the keys, and you change them later in the desktop's
+   keyboard settings. A modifier on its own (such as Right Alt) cannot be used this way. voxmd writes a hidden
+   `.desktop` file to `~/.local/share/applications`, without which the desktop refuses the shortcut. `voxmd doctor`
+   says whether your desktop offers this. After switching an installed service to the portal, run
+   `voxmd service install` again.
+
    `voxmd service install` writes a `systemd --user` unit and starts it. Put a hosted LLM's key in
    `~/.config/voxmd/environment` (`VOXMD_API_KEY=...`, mode 600), because a service does not see your shell (or store it with `voxmd secret set`); look at
    the log with `journalctl --user -u voxmd -f`. Notifications need `notify-send` (libnotify) and sounds
@@ -123,8 +138,9 @@ swift build --traits Whisper
 | `VoxMDStore` | `MarkdownStore` (output files) and `FileJournal` (crash-safe recordings) |
 | `VoxMDConfig` | TOML configuration, validation, platform paths |
 | `VoxMDAudio` | Microphone capture with miniaudio (`CMiniaudio` is its C shim) |
-| `VoxMDPlatform` | Global hotkey (CGEventTap, evdev), control socket, permission checks, sounds and notifications, LaunchAgent and systemd unit |
+| `VoxMDPlatform` | Global hotkey (CGEventTap, evdev, desktop portal), control socket, permission checks, sounds and notifications, LaunchAgent and systemd unit |
 | `CInputShim` | The evdev `ioctl`s Swift cannot call (Linux only) |
+| `VoxMDDBus` | Small D-Bus client used by the desktop portal hotkey |
 | `VoxMDWhisper` | Speech to text: whisper.cpp or a remote server |
 | `VoxMDLLM` | Note extraction with an OpenAI-compatible LLM |
 | `VoxMDHTTP` | HTTP transport shared by the two clients |
